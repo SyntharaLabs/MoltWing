@@ -210,11 +210,12 @@ test("mobile hook wraps a provider injected immediately before the wallet tap", 
   assert.deepEqual(received, { chain: "x1:mainnet" });
 });
 
-test("mobile Launch requires connection but defers reward approval until the separate action", async () => {
+test("mobile Launch establishes the real reward session before gameplay", async () => {
   let enables = 0;
   let opens = 0;
   let launched = 0;
   let connected = false;
+  let ready = false;
   const root = {
     innerWidth: 390,
     navigator: { maxTouchPoints: 5 },
@@ -222,8 +223,12 @@ test("mobile Launch requires connection but defers reward approval until the sep
   };
   assert.equal(installMobileRewardDeferral({ root }), true);
   root.__moltwingReward = {
-    isReady: () => false,
-    enable: async () => { enables += 1; return { ok: false }; },
+    isReady: () => ready,
+    enable: async () => {
+      enables += 1;
+      ready = true;
+      return { ok: true, outcome: "confirmed" };
+    },
   };
   const wallet = {
     getState: () => ({ connected }),
@@ -243,9 +248,41 @@ test("mobile Launch requires connection but defers reward approval until the sep
   connected = true;
   assert.equal(await launchWithWallet(options), true);
   assert.equal(launched, 1);
-  assert.equal(enables, 0, "Launch never opens reward approval on mobile");
-  await root.__moltwingReward.enable();
-  assert.equal(enables, 1, "the separate reward action still reaches the real controller");
+  assert.equal(enables, 1, "Launch requests exactly one real mobile reward session");
+  assert.equal(root.__moltwingReward.isReady(), true);
+  assert.equal(await launchWithWallet(options), true);
+  assert.equal(enables, 1, "an active mobile reward session is reused without another approval");
+});
+
+test("mobile Launch stays blocked when reward-session approval is not confirmed", async () => {
+  let enables = 0;
+  let launches = 0;
+  const blocked = [];
+  const root = {
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  assert.equal(installMobileRewardDeferral({ root }), true);
+  root.__moltwingReward = {
+    isReady: () => false,
+    enable: async () => {
+      enables += 1;
+      return { ok: false, outcome: "retryable", message: "Wallet approval was rejected" };
+    },
+  };
+  const launched = await launchWithWallet({
+    wallet: { getState: () => ({ connected: true }) },
+    rewards: root.__moltwingReward,
+    requireWallet: true,
+    requireRewards: true,
+    onBlocked: (message) => blocked.push(message),
+    onLaunch: async () => { launches += 1; },
+  });
+  assert.equal(launched, false);
+  assert.equal(enables, 1);
+  assert.equal(launches, 0);
+  assert.deepEqual(blocked, ["Wallet approval was rejected"]);
 });
 
 test("desktop reward readiness remains mandatory and unwrapped", () => {
@@ -303,9 +340,9 @@ test("Windows touchscreen handheld stays on the desktop reward approval path", a
   assert.equal(launches, 1);
 });
 
-test("production entry point cache-busts the Windows handheld classifier", async () => {
+test("production entry point cache-busts the mobile reward-session bridge", async () => {
   const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
-  assert.match(html, /mobile-launch-readiness\.js\?v=windows-handheld-desktop-v7/);
+  assert.match(html, /mobile-launch-readiness\.js\?v=mobile-reward-session-v8/);
 });
 
 test("an early mobile Start tap is primed synchronously, queued, and consumed exactly once", async () => {

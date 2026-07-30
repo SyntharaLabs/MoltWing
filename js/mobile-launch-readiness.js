@@ -197,7 +197,7 @@ export function installMobileRewardDeferral({ root = globalThis } = {}) {
     controller = value || null;
     facade = controller
       ? Object.freeze({
-          isReady: () => true,
+          isReady: (...args) => Boolean(controller.isReady?.(...args)),
           enable: (...args) => controller.enable?.(...args),
         })
       : null;
