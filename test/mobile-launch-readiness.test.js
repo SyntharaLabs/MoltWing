@@ -1,0 +1,68 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createLaunchReadinessQueue } from "../js/mobile-launch-readiness.js";
+
+test("an early mobile Start tap is primed synchronously, queued, and consumed exactly once", async () => {
+  const states = [];
+  let primes = 0;
+  let launches = 0;
+  const queue = createLaunchReadinessQueue({
+    prime: () => { primes += 1; },
+    launch: async () => { launches += 1; return true; },
+    isStarted: () => launches > 0,
+    render: (state) => states.push(state),
+  });
+
+  assert.equal(queue.request(), true);
+  assert.equal(queue.request(), true, "a second impatient tap is coalesced");
+  assert.equal(primes, 2, "every trusted tap may prime Web Audio synchronously");
+  assert.equal(launches, 0);
+  assert.equal(queue.state(), "queued");
+
+  assert.equal(await queue.ready(), true);
+  assert.equal(launches, 1);
+  assert.equal(queue.state(), "launched");
+  assert.deepEqual(states, ["loading", "queued", "launching", "launched"]);
+});
+
+test("a ready launch retries after a blocked wallet attempt but never overlaps", async () => {
+  let release;
+  let launches = 0;
+  const queue = createLaunchReadinessQueue({
+    prime() {},
+    launch: () => {
+      launches += 1;
+      return new Promise((resolve) => { release = resolve; });
+    },
+    isStarted: () => false,
+    render() {},
+  });
+
+  await queue.ready();
+  const first = queue.request();
+  const duplicate = queue.request();
+  assert.equal(launches, 1);
+  assert.equal(first, duplicate);
+  release(false);
+  assert.equal(await first, false);
+  assert.equal(queue.state(), "ready");
+  const retry = queue.request();
+  assert.equal(launches, 2);
+  release(false);
+  await retry;
+});
+
+test("a load failure clears queued intent and disables launch", async () => {
+  let launches = 0;
+  const queue = createLaunchReadinessQueue({
+    prime() {},
+    launch: async () => { launches += 1; },
+    render() {},
+  });
+  queue.request();
+  queue.fail(new Error("art failed"));
+  assert.equal(queue.state(), "failed");
+  assert.equal(queue.request(), false);
+  assert.equal(await queue.ready(), false);
+  assert.equal(launches, 0);
+});

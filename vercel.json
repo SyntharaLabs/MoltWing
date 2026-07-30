@@ -1,0 +1,5 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "python3 build-vercel-static.py",
+  "outputDirectory": ".vercel-static"
+}

@@ -1,0 +1,58 @@
+{
+  "name": "MoltWing Alpha 5.0",
+  "version": "5.0.0",
+  "createdAt": "2026-07-29T15:16:21Z",
+  "status": "github-ready-source",
+  "deployed": false,
+  "productionBaseline": {
+    "url": "https://moltwing.vercel.app",
+    "method": "reconstructed-from-live-static-files",
+    "packagedStaticFiles": 223,
+    "byteIdenticalToLive": 220,
+    "changedStaticFiles": [
+      "css/mouse-reticle.css",
+      "js/main.js",
+      "js/waves.js"
+    ]
+  },
+  "approvedChanges": [
+    "Reduce enemy and boss volley cadence by approximately 20 percent",
+    "Present the existing 30-core X1X gameplay bonus as a 10x wave-score result with correct 34-core metadata",
+    "Track each connected wallet address's highest submitted score through the new leaderboard API",
+    "Remove the duplicate pale-cyan DOM mouse reticle while retaining the in-canvas aim reticle",
+    "Remove the public perfectCoreTest launch bypass so production always requires X1 wallet and reward approval"
+  ],
+  "unchanged": [
+    "Existing regular reward and burn behavior",
+    "Enemy health, movement, projectile speed, projectile damage, wave composition, boss health, and progression",
+    "All 220 other packaged production static files"
+  ],
+  "excluded": [
+    "Local Alpha V3 frontend",
+    "Verified Reward V3 frontend",
+    "Verified input and replay frontend",
+    "Verifier simulation hooks",
+    "Local leaderboard data",
+    "Vercel project links and environment files",
+    "Generated build output and dependencies"
+  ],
+  "leaderboard": {
+    "apiSource": "api/leaderboard.js",
+    "durableProductionStoreRequired": true,
+    "productionConfigured": false
+  },
+  "verification": {
+    "tests": 510,
+    "testsPassed": 510,
+    "syntaxChecksPassed": true,
+    "browserConsoleErrors": 0,
+    "forbiddenCodeIdentifiers": 0
+  },
+  "builtStaticArtifact": {
+    "generatedPath": ".vercel-static",
+    "files": 223,
+    "bytes": 94467912,
+    "treeSha256V1": "049d6aac7b70b7b94055d2876ebe4ca2fca16e00355237ec49e16f4773431c3d",
+    "treeEncoding": "moltwing-frontend-tree-v1 length-framed"
+  }
+}
