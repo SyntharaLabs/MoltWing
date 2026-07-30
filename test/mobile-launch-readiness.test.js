@@ -5,9 +5,11 @@ import { PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@
 import {
   createLaunchReadinessQueue,
   installMobileRewardDeferral,
+  installMobileWalletApiFacade,
+  installMobileWalletControllerFacade,
   installMobileX1MainnetRequest,
 } from "../js/mobile-launch-readiness.js";
-import { launchWithWallet, WalletController } from "../js/wallet.js";
+import { launchWithWallet, WalletController } from "../js/wallet.js?v=desktop-launch-v2";
 import { classifySigningContext } from "../js/reward.js";
 
 class FakePublicKey {
@@ -473,6 +475,346 @@ test("mobile hook wraps a provider injected immediately before the wallet tap", 
   assert.deepEqual(received, { chain: "x1:mainnet" });
 });
 
+test("mobile wallet API facade works when injected X1 globals are read-only", async () => {
+  const address = new PublicKey(new Uint8Array(32).fill(11));
+  const incompleteKey = Object.create(PublicKey.prototype);
+  incompleteKey.toBase58 = () => address.toBase58();
+  incompleteKey.toBuffer = () => address.toBuffer();
+  const native = {
+    publicKey: incompleteKey,
+    async connect() {
+      return { publicKey: incompleteKey, chain: "x1:mainnet" };
+    },
+    async signTransaction(transaction) {
+      assert.equal(this, native, "native signer receiver remains untouched");
+      transaction.addSignature(this.publicKey, new Uint8Array(64).fill(7));
+      return transaction;
+    },
+  };
+  const root = {
+    solanaWeb3: { PublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  Object.defineProperty(root, "x1", {
+    value: native,
+    writable: false,
+    configurable: false,
+  });
+  const controller = new WalletController({ root, retryDelay: 0 });
+  assert.equal(installMobileWalletControllerFacade({ root }), true);
+  assert.equal(installMobileWalletApiFacade({ root }), true);
+  const nativeApi = Object.freeze({
+    getState: () => controller.snapshot(),
+    getProvider: () => controller.provider,
+    pinRunAddress: () => controller.pinRunAddress(),
+    open() {},
+  });
+  root.__moltwingWallet = nativeApi;
+  await controller.connect("x1");
+  const mobileApi = root.__moltwingWallet;
+  assert.notEqual(mobileApi, nativeApi);
+  assert.equal(root.x1, native, "wallet-owned global remains untouched");
+  assert.equal(mobileApi.getState().network, "x1:mainnet");
+  const signer = mobileApi.getProvider();
+  assert.notEqual(signer, native);
+  assert.ok(signer.publicKey instanceof PublicKey);
+  assert.equal(signer.publicKey.toBase58(), address.toBase58());
+  const transaction = new Transaction({
+    feePayer: address,
+    recentBlockhash: address.toBase58(),
+  });
+  transaction.add(new TransactionInstruction({
+    programId: SystemProgram.programId,
+    keys: [{ pubkey: address, isSigner: true, isWritable: false }],
+    data: new Uint8Array(),
+  }));
+  assert.equal(await signer.signTransaction(transaction), transaction);
+  assert.equal(transaction.signatures.length, 1);
+  assert.ok(transaction.signatures[0].publicKey instanceof PublicKey);
+  assert.equal(Object.hasOwn(transaction, "addSignature"), false);
+  assert.equal(incompleteKey._bn, undefined, "native wallet key remains untouched");
+});
+
+test("mobile wallet API facade canonicalizes Backpack state behind a read-only global", async () => {
+  const address = new PublicKey(new Uint8Array(32).fill(12));
+  const native = {
+    publicKey: address.toBase58(),
+    async connect() {
+      return { publicKey: address.toBase58(), network: "mainnet-beta" };
+    },
+  };
+  const root = {
+    solanaWeb3: { PublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  Object.defineProperty(root, "backpack", {
+    value: native,
+    writable: false,
+    configurable: false,
+  });
+  const controller = new WalletController({ root, retryDelay: 0 });
+  assert.equal(installMobileWalletControllerFacade({ root }), true);
+  installMobileWalletApiFacade({ root });
+  root.__moltwingWallet = Object.freeze({
+    getState: () => controller.snapshot(),
+    getProvider: () => controller.provider,
+    pinRunAddress: () => controller.pinRunAddress(),
+    open() {},
+  });
+  await controller.connect("backpack");
+  assert.equal(controller.snapshot().network, "x1:mainnet", "mobile controller receives the full normalized result");
+  assert.equal(root.__moltwingWallet.getState().network, "x1:mainnet");
+  assert.equal(root.backpack, native, "wallet-owned Backpack global remains untouched");
+});
+
+test("mobile wallet API facade accepts request-only Backpack generic Mainnet", async () => {
+  const address = new PublicKey(new Uint8Array(32).fill(13));
+  let requests = 0;
+  const native = {
+    name: "Backpack",
+    publicKey: address.toBase58(),
+    async request(payload) {
+      requests += 1;
+      assert.deepEqual(payload, { method: "connect" });
+      return { publicKey: address.toBase58(), network: "mainnet-beta" };
+    },
+  };
+  const root = {
+    backpack: native,
+    solanaWeb3: { PublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  const controller = new WalletController({ root, retryDelay: 0 });
+  assert.equal(installMobileWalletControllerFacade({ root }), true);
+  installMobileWalletApiFacade({ root });
+  root.__moltwingWallet = Object.freeze({
+    getState: () => controller.snapshot(),
+    getProvider: () => controller.provider,
+    pinRunAddress: () => controller.pinRunAddress(),
+    open() {},
+  });
+  await controller.connect("backpack");
+  root.__moltwingWallet.pinRunAddress();
+  const state = root.__moltwingWallet.getState();
+  assert.equal(requests, 1);
+  assert.equal(state.network, "x1:mainnet");
+  assert.equal(classifySigningContext(state).ok, true);
+});
+
+test("request-only Backpack cannot hide an explicit conflicting chain", async () => {
+  const address = new PublicKey(new Uint8Array(32).fill(14));
+  const native = {
+    publicKey: address.toBase58(),
+    async request(payload) {
+      assert.deepEqual(payload, { method: "connect" });
+      return {
+        publicKey: address.toBase58(),
+        network: "mainnet-beta",
+        chain: "solana:mainnet",
+      };
+    },
+  };
+  const root = {
+    solanaWeb3: { PublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  Object.defineProperty(root, "backpack", {
+    value: native,
+    writable: false,
+    configurable: false,
+  });
+  const controller = new WalletController({ root, retryDelay: 0 });
+  installMobileWalletControllerFacade({ root });
+  installMobileWalletApiFacade({ root });
+  root.__moltwingWallet = Object.freeze({
+    getState: () => controller.snapshot(),
+    getProvider: () => controller.provider,
+    pinRunAddress: () => controller.pinRunAddress(),
+    open() {},
+  });
+  await controller.connect("backpack");
+  root.__moltwingWallet.pinRunAddress();
+  const state = root.__moltwingWallet.getState();
+  assert.equal(state.network, "NETWORK CONFLICT: mainnet-beta | solana:mainnet");
+  assert.equal(classifySigningContext(state).ok, false);
+  assert.equal(root.backpack, native);
+});
+
+test("delayed request-only Backpack injection still preserves explicit conflicts", async () => {
+  const address = new PublicKey(new Uint8Array(32).fill(15));
+  const root = {
+    solanaWeb3: { PublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  const controller = new WalletController({ root, retryDelay: 10 });
+  installMobileWalletControllerFacade({ root });
+  const connecting = controller.connect("backpack");
+  setTimeout(() => {
+    Object.defineProperty(root, "backpack", {
+      configurable: false,
+      writable: false,
+      value: {
+        async request() {
+          return {
+            publicKey: address.toBase58(),
+            network: "mainnet-beta",
+            chain: "solana:mainnet",
+          };
+        },
+      },
+    });
+  }, 0);
+  const state = await connecting;
+  assert.equal(state.network, "NETWORK CONFLICT: mainnet-beta | solana:mainnet");
+  assert.equal(classifySigningContext({ ...state, runAddress: state.address }).ok, false);
+});
+
+test("request-only Backpack provider metadata participates in conflict checks", async () => {
+  const address = new PublicKey(new Uint8Array(32).fill(16));
+  const native = {
+    chain: "solana:mainnet",
+    async request() {
+      return { publicKey: address.toBase58(), network: "mainnet-beta" };
+    },
+  };
+  const root = {
+    backpack: native,
+    solanaWeb3: { PublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  const controller = new WalletController({ root, retryDelay: 0 });
+  installMobileWalletControllerFacade({ root });
+  const state = await controller.connect("backpack");
+  assert.equal(state.network, "NETWORK CONFLICT: mainnet-beta | solana:mainnet");
+  assert.equal(classifySigningContext({ ...state, runAddress: state.address }).ok, false);
+});
+
+test("Backpack network listener events preserve complete conflict metadata", async () => {
+  const address = new PublicKey(new Uint8Array(32).fill(17));
+  const listeners = new Map();
+  const native = {
+    async request() {
+      return { publicKey: address.toBase58(), network: "mainnet-beta" };
+    },
+    on(event, listener) {
+      const bucket = listeners.get(event) || [];
+      bucket.push(listener);
+      listeners.set(event, bucket);
+    },
+    off() {},
+  };
+  const root = {
+    backpack: native,
+    solanaWeb3: { PublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  const controller = new WalletController({ root, retryDelay: 0 });
+  installMobileWalletControllerFacade({ root });
+  await controller.connect("backpack");
+  for (const listener of listeners.get("chainChanged") || [])
+    listener({
+      name: "x1:mainnet",
+      network: "mainnet-beta",
+      chain: "devnet",
+      chainId: "x1:mainnet",
+    });
+  const state = controller.snapshot();
+  assert.equal(state.network, "NETWORK CONFLICT: mainnet-beta | devnet | x1:mainnet");
+  assert.equal(classifySigningContext({ ...state, runAddress: state.address }).ok, false);
+});
+
+test("overlapping mobile Connect taps share one request and restore the exact root", async () => {
+  const address = new PublicKey(new Uint8Array(32).fill(18));
+  let requests = 0;
+  let resolveRequest;
+  const native = {
+    request() {
+      requests += 1;
+      return new Promise((resolve) => { resolveRequest = resolve; });
+    },
+  };
+  const root = {
+    backpack: native,
+    solanaWeb3: { PublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  const controller = new WalletController({ root, retryDelay: 0 });
+  installMobileWalletControllerFacade({ root });
+  const first = controller.connect("backpack");
+  const second = controller.connect("backpack");
+  await Promise.resolve();
+  assert.equal(requests, 1);
+  resolveRequest({ publicKey: address.toBase58(), network: "mainnet-beta" });
+  const [firstState, secondState] = await Promise.all([first, second]);
+  assert.equal(firstState.network, "x1:mainnet");
+  assert.equal(secondState.network, "x1:mainnet");
+  assert.equal(controller.root, root);
+  assert.equal(controller.provider === native, false);
+});
+
+test("mobile wallet API facade preserves explicit Backpack conflicts", () => {
+  const source = Object.freeze({
+    getState: () => Object.freeze({
+      connected: true,
+      kind: "backpack",
+      address: "BackpackAddress",
+      network: "solana:mainnet",
+      runAddress: "BackpackAddress",
+    }),
+    getProvider: () => null,
+    pinRunAddress() {},
+    open() {},
+  });
+  const root = {
+    __moltwingWallet: source,
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  assert.equal(installMobileWalletApiFacade({ root }), true);
+  assert.equal(root.__moltwingWallet.getState().network, "solana:mainnet");
+  assert.equal(classifySigningContext(root.__moltwingWallet.getState()).ok, false);
+});
+
+test("desktop and Windows never install or use the app-owned mobile wallet facade", async () => {
+  for (const root of [
+    { innerWidth: 1440, navigator: { maxTouchPoints: 0 }, matchMedia: () => ({ matches: false }) },
+    { innerWidth: 800, navigator: { maxTouchPoints: 10, userAgent: "Windows 11", platform: "Win32" }, matchMedia: () => ({ matches: true }) },
+  ]) {
+    const source = Object.freeze({ getState: () => ({ connected: true }) });
+    root.__moltwingWallet = source;
+    assert.equal(installMobileWalletApiFacade({ root }), false);
+    assert.equal(root.__moltwingWallet, source);
+    const native = {
+      publicKey: "DesktopAddress111",
+      async connect() {
+        return { publicKey: "DesktopAddress111", network: "X1 Mainnet" };
+      },
+    };
+    root.x1 = native;
+    const controller = new WalletController({ root, retryDelay: 0 });
+    const state = await controller.connect("x1");
+    assert.equal(controller.provider, native);
+    assert.equal(state.network, "X1 Mainnet");
+  }
+});
+
 test("mobile Launch establishes the real reward session before gameplay", async () => {
   let enables = 0;
   let opens = 0;
@@ -605,7 +947,7 @@ test("Windows touchscreen handheld stays on the desktop reward approval path", a
 
 test("production entry point cache-busts the physical mobile wallet correction", async () => {
   const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
-  assert.match(html, /mobile-launch-readiness\.js\?v=mobile-wallet-production-v9/);
+  assert.match(html, /mobile-launch-readiness\.js\?v=mobile-wallet-api-v10/);
 });
 
 test("an early mobile Start tap is primed synchronously, queued, and consumed exactly once", async () => {
