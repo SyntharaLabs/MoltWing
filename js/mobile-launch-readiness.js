@@ -242,6 +242,7 @@ function createMobileProviderFacade(root, provider, requestMainnet, kind) {
   const boundMethods = new Map();
   const listenerWrappers = new Map();
   const networkEvents = new Set(["networkChanged", "network-changed", "chainChanged", "chain-changed"]);
+  let acceptGenericMainnet = kind === "backpack";
   try {
     provider.on?.("accountChanged", (account) => {
       disconnected = !account;
@@ -254,17 +255,18 @@ function createMobileProviderFacade(root, provider, requestMainnet, kind) {
       connectedAccount = null;
     });
   } catch {}
-  const normalizeConnection = (result) => {
+  const normalizeConnection = (result, allowGenericMainnet = acceptGenericMainnet) => {
     const account = canonicalAccount(root, result, provider);
     const normalized = withRequestedX1Mainnet(
       result,
       account,
-      kind === "backpack",
+      allowGenericMainnet,
       providerNetworkMetadata(provider),
     );
     if (isRequestedOrReportedX1Mainnet(result) && !normalized.publicKey)
       throw new Error("Mobile wallet did not expose the connected account consistently");
     disconnected = false;
+    acceptGenericMainnet = allowGenericMainnet;
     connectedAccount = normalized.publicKey || connectedAccount;
     return normalized;
   };
@@ -278,13 +280,15 @@ function createMobileProviderFacade(root, provider, requestMainnet, kind) {
           : arguments.length
             ? await provider.connect.call(provider, options)
             : await provider.connect.call(provider);
-        return normalizeConnection(result);
+        return normalizeConnection(result, kind === "backpack" || requestMainnet);
       }
     : null;
   const request = typeof provider.request === "function"
     ? async (payload, ...args) => {
         const result = await provider.request.call(provider, payload, ...args);
-        return payload?.method === "connect" ? normalizeConnection(result) : result;
+        return payload?.method === "connect"
+          ? normalizeConnection(result, kind === "backpack")
+          : result;
       }
     : null;
   const on = typeof provider.on === "function"
@@ -302,7 +306,7 @@ function createMobileProviderFacade(root, provider, requestMainnet, kind) {
             const normalized = withRequestedX1Mainnet(
               payload && typeof payload === "object" ? payload : { network: payload },
               null,
-              kind === "backpack",
+              acceptGenericMainnet,
               providerNetworkMetadata(provider),
             );
             const labels = networkLabels(normalized);

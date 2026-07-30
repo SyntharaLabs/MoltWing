@@ -426,7 +426,7 @@ test("mobile X1 adapter never overwrites an explicitly conflicting chain", async
   });
 });
 
-test("mobile X1 never receives Backpack-only generic mainnet canonicalization", async () => {
+test("mobile X1 canonicalizes generic Mainnet after an explicit X1 Mainnet request", async () => {
   const x1 = {
     publicKey: "CurrentAddress222",
     async connect(options) {
@@ -443,8 +443,8 @@ test("mobile X1 never receives Backpack-only generic mainnet canonicalization", 
   };
   installMobileX1MainnetRequest({ root, doc: null });
   const result = await root.x1.connect();
-  assert.equal(result.network, "mainnet-beta");
-  assert.equal(result.chain, undefined);
+  assert.equal(result.network, "x1:mainnet");
+  assert.equal(result.chain, "x1:mainnet");
 });
 
 test("mobile hook wraps a provider injected immediately before the wallet tap", async () => {
@@ -482,8 +482,9 @@ test("mobile wallet API facade works when injected X1 globals are read-only", as
   incompleteKey.toBuffer = () => address.toBuffer();
   const native = {
     publicKey: incompleteKey,
-    async connect() {
-      return { publicKey: incompleteKey, chain: "x1:mainnet" };
+    async connect(options) {
+      assert.equal(options.chain, "x1:mainnet");
+      return { publicKey: incompleteKey, network: "mainnet-beta" };
     },
     async signTransaction(transaction) {
       assert.equal(this, native, "native signer receiver remains untouched");
@@ -605,6 +606,30 @@ test("mobile wallet API facade accepts request-only Backpack generic Mainnet", a
   assert.equal(requests, 1);
   assert.equal(state.network, "x1:mainnet");
   assert.equal(classifySigningContext(state).ok, true);
+});
+
+test("request-only X1 never canonicalizes generic Mainnet without an explicit chain request", async () => {
+  const address = new PublicKey(new Uint8Array(32).fill(19));
+  let seen;
+  const native = {
+    async request(payload) {
+      seen = payload;
+      return { publicKey: address.toBase58(), network: "mainnet-beta" };
+    },
+  };
+  const root = {
+    x1: native,
+    solanaWeb3: { PublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  const controller = new WalletController({ root, retryDelay: 0 });
+  installMobileWalletControllerFacade({ root });
+  const state = await controller.connect("x1");
+  assert.deepEqual(seen, { method: "connect" });
+  assert.equal(state.network, "mainnet-beta");
+  assert.equal(classifySigningContext({ ...state, runAddress: state.address }).ok, false);
 });
 
 test("request-only Backpack cannot hide an explicit conflicting chain", async () => {
@@ -947,7 +972,7 @@ test("Windows touchscreen handheld stays on the desktop reward approval path", a
 
 test("production entry point cache-busts the physical mobile wallet correction", async () => {
   const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
-  assert.match(html, /mobile-launch-readiness\.js\?v=mobile-wallet-api-v10/);
+  assert.match(html, /mobile-launch-readiness\.js\?v=mobile-wallet-x1-mainnet-v11/);
 });
 
 test("an early mobile Start tap is primed synchronously, queued, and consumed exactly once", async () => {
