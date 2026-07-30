@@ -5,6 +5,13 @@ import {
   installMobileX1MainnetRequest,
 } from "../js/mobile-launch-readiness.js";
 
+class FakePublicKey {
+  constructor(value) { this.value = String(value?.toBase58?.() || value); }
+  toBase58() { return this.value; }
+  toString() { return this.value; }
+  toBuffer() { return new Uint8Array(32).fill(this.value.length); }
+}
+
 test("mobile X1 provider receives and returns an explicit mainnet chain", async () => {
   let received;
   const x1 = {
@@ -41,7 +48,7 @@ test("desktop X1 provider connection is not wrapped", async () => {
   assert.equal(received, undefined);
 });
 
-test("mobile X1 adapter synchronizes a stale provider account from the successful connect result", async () => {
+test("mobile X1 adapter canonicalizes and synchronizes the successful connect account", async () => {
   const stale = { toBase58: () => "StaleAddress111" };
   const current = { toBase58: () => "CurrentAddress222" };
   const x1 = {
@@ -50,15 +57,41 @@ test("mobile X1 adapter synchronizes a stale provider account from the successfu
   };
   const root = {
     x1,
+    solanaWeb3: { PublicKey: FakePublicKey },
     innerWidth: 390,
     navigator: { maxTouchPoints: 5 },
     matchMedia: () => ({ matches: true }),
   };
   installMobileX1MainnetRequest({ root, doc: null });
   const result = await x1.connect();
-  assert.equal(result.publicKey, current);
+  assert.ok(result.publicKey instanceof FakePublicKey);
+  assert.equal(result.publicKey.toBase58(), "CurrentAddress222");
+  assert.equal(result.publicKey.toBuffer().length, 32);
   assert.equal(result.chain, "x1:mainnet");
-  assert.equal(x1.publicKey, current);
+  assert.equal(x1.publicKey, result.publicKey);
+});
+
+test("mobile Backpack signer gets a canonical account and missing X1 Mainnet label", async () => {
+  const backpack = {
+    publicKey: "BackpackAddress333",
+    async connect(options) {
+      assert.equal(options, undefined, "Backpack connection arguments stay unchanged");
+      return { publicKey: "BackpackAddress333" };
+    },
+  };
+  const root = {
+    backpack,
+    solanaWeb3: { PublicKey: FakePublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  installMobileX1MainnetRequest({ root, doc: null });
+  const result = await backpack.connect();
+  assert.ok(result.publicKey instanceof FakePublicKey);
+  assert.equal(result.publicKey.toBase58(), "BackpackAddress333");
+  assert.equal(result.chain, "x1:mainnet");
+  assert.equal(backpack.publicKey, result.publicKey);
 });
 
 test("mobile X1 adapter never overwrites an explicitly conflicting chain", async () => {
