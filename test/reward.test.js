@@ -22,6 +22,7 @@ import {
   rewardForLevel,
   settleConfirmedOnce,
 } from "../js/reward.js";
+import { installMobileWalletApiFacade } from "../js/mobile-launch-readiness.js";
 
 const here = new URL("../", import.meta.url);
 const read = (path) => fs.readFileSync(new URL(path, here), "utf8");
@@ -46,6 +47,8 @@ class FakeInstruction { constructor(value) { Object.assign(this, value); } }
 class FakeTransaction {
   constructor() { this.instructions = []; this.signatures = []; }
   add(...instructions) { this.instructions.push(...instructions); return this; }
+  addSignature() {}
+  _addSignature() {}
   compileMessage() { return { transaction: this }; }
   serializeMessage() { return new TextEncoder().encode(`${this.feePayer}|${this.recentBlockhash}|${this.instructions.length}`); }
   serialize() { return Uint8Array.from([1, 2, 3]); }
@@ -198,7 +201,7 @@ function amountAccount(tokens, decimals = 9) {
   return { owner: new FakePublicKey(CHAIN.token2022Program), data };
 }
 
-function chainHarness({ statuses = [{ confirmationStatus: "confirmed", err: null }], rejectSign = false, sendError = null, rpcSignature = CANONICAL_SIGNATURE, signMutator = null, accountMutator = null, accountResponse = null, preparatoryMutator = null, balance = 2_000_000, fee = 5_000, rent = 1_000_000 } = {}) {
+function chainHarness({ statuses = [{ confirmationStatus: "confirmed", err: null }], rejectSign = false, sendError = null, rpcSignature = CANONICAL_SIGNATURE, signMutator = null, accountMutator = null, accountResponse = null, preparatoryMutator = null, onSend = null, balance = 2_000_000, fee = 5_000, rent = 1_000_000 } = {}) {
   const calls = { sign: 0, send: 0, balance: 0, fee: 0, rent: 0, status: 0 };
   const provider = {
     publicKey: new FakePublicKey("wallet"),
@@ -234,7 +237,7 @@ function chainHarness({ statuses = [{ confirmationStatus: "confirmed", err: null
       if (text.includes(CHAIN.x1xMint)) return null;
       return {};
     },
-    async sendRawTransaction() { calls.send += 1; if (sendError) throw sendError; return rpcSignature; },
+    async sendRawTransaction(raw) { calls.send += 1; onSend?.(raw); if (sendError) throw sendError; return rpcSignature; },
     async getSignatureStatuses() {
       const status = statuses[Math.min(calls.status, statuses.length - 1)];
       calls.status += 1;
@@ -287,6 +290,67 @@ test("installed X1 Wallet wrapper bytes are parsed, verified, and submitted", as
   assert.equal(calls.sign, 1);
   assert.equal(calls.send, 1);
   assert.deepEqual(phases, ["preparing", "signing", "signed", "submitted", "confirmed"]);
+});
+
+test("mobile Backpack foreign transaction reaches RewardChainClient as exact verified bytes", async () => {
+  let submitted;
+  const { client, calls, phases, provider, setProvider } = chainHarness({
+    signMutator(tx) {
+      const raw = tx.serialize();
+      return Object.create(null, { serialize: { value: () => raw } });
+    },
+    onSend(raw) { submitted = new Uint8Array(raw); },
+  });
+  const state = { connected: true, address: "wallet", runAddress: "wallet", network: "X1 Mainnet" };
+  const root = {
+    solanaWeb3: { PublicKey: FakePublicKey, Transaction: FakeTransaction },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+    __moltwingWallet: { getState: () => state, getProvider: () => provider },
+  };
+  installMobileWalletApiFacade({ root });
+  const mobileProvider = root.__moltwingWallet.getProvider();
+  client.provider = mobileProvider;
+  setProvider(mobileProvider);
+  const result = await client.startSession(validWallet);
+  assert.equal(result.outcome, "confirmed", JSON.stringify(result));
+  assert.deepEqual([...submitted], [1, 2, 3]);
+  assert.equal(calls.sign, 1);
+  assert.equal(calls.send, 1);
+  assert.deepEqual(phases, ["preparing", "signing", "signed", "submitted", "confirmed"]);
+});
+
+test("mobile signer rejects a Symbol.toStringTag ArrayBuffer impostor without broadcast", async () => {
+  const { client, calls, provider, setProvider } = chainHarness({
+    signMutator() {
+      return {
+        0: 1,
+        1: 2,
+        2: 3,
+        byteLength: 3,
+        length: 3,
+        [Symbol.toStringTag]: "ArrayBuffer",
+      };
+    },
+  });
+  const state = { connected: true, address: "wallet", runAddress: "wallet", network: "X1 Mainnet" };
+  const root = {
+    solanaWeb3: { PublicKey: FakePublicKey, Transaction: FakeTransaction },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+    __moltwingWallet: { getState: () => state, getProvider: () => provider },
+  };
+  installMobileWalletApiFacade({ root });
+  const mobileProvider = root.__moltwingWallet.getProvider();
+  client.provider = mobileProvider;
+  setProvider(mobileProvider);
+  const result = await client.startSession(validWallet);
+  assert.equal(result.outcome, "retryable");
+  assert.match(result.message, /malformed signed transaction/i);
+  assert.equal(calls.sign, 1);
+  assert.equal(calls.send, 0);
 });
 
 test("an existing shared gunner session is reused without another signature", async () => {

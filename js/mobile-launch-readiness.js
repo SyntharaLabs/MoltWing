@@ -133,6 +133,102 @@ function normalizedMobileState(state) {
   return state;
 }
 
+const arrayBufferByteLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayBuffer = Object.getOwnPropertyDescriptor(typedArrayPrototype, "buffer").get;
+const typedArrayByteOffset = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteOffset").get;
+const typedArrayByteLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteLength").get;
+const dataViewBuffer = Object.getOwnPropertyDescriptor(DataView.prototype, "buffer").get;
+const dataViewByteOffset = Object.getOwnPropertyDescriptor(DataView.prototype, "byteOffset").get;
+const dataViewByteLength = Object.getOwnPropertyDescriptor(DataView.prototype, "byteLength").get;
+
+function intrinsicView(value) {
+  if (!ArrayBuffer.isView(value)) return null;
+  for (const [readBuffer, readOffset, readLength] of [
+    [typedArrayBuffer, typedArrayByteOffset, typedArrayByteLength],
+    [dataViewBuffer, dataViewByteOffset, dataViewByteLength],
+  ]) {
+    try {
+      const buffer = readBuffer.call(value);
+      arrayBufferByteLength.call(buffer);
+      return {
+        buffer,
+        byteOffset: readOffset.call(value),
+        byteLength: readLength.call(value),
+      };
+    } catch {}
+  }
+  return null;
+}
+
+function appBinaryCopy(value) {
+  const view = intrinsicView(value);
+  if (view?.byteLength)
+    return Uint8Array.from(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
+  try {
+    const byteLength = arrayBufferByteLength.call(value);
+    if (byteLength) return Uint8Array.from(new Uint8Array(value, 0, byteLength));
+  } catch {}
+  return null;
+}
+
+function normalizeMobileSignedResponse(root, response) {
+  const Transaction = root?.solanaWeb3?.Transaction;
+  if (typeof Transaction === "function" && response instanceof Transaction) return response;
+  const direct = appBinaryCopy(response);
+  if (direct) return { _signedBytes: direct };
+  if (!response || typeof response !== "object") return response;
+  for (const property of ["signedTransaction", "_signedBytes"]) {
+    const payload = response[property];
+    if (payload == null) continue;
+    if (typeof payload === "string") return response;
+    const copied = appBinaryCopy(payload);
+    return copied ? { [property]: copied } : response;
+  }
+  const serialize = response.serialize;
+  if (typeof serialize !== "function") return response;
+  const copied = appBinaryCopy(serialize.call(response));
+  if (!copied) throw new Error("Mobile wallet returned a malformed signed transaction");
+  return { _signedBytes: copied };
+}
+
+function installCanonicalSignatureBoundary(transaction, PublicKey) {
+  const methods = ["addSignature", "_addSignature"]
+    .filter((property) => typeof transaction?.[property] === "function")
+    .map((property) => ({
+      property,
+      original: transaction[property],
+      descriptor: Object.getOwnPropertyDescriptor(transaction, property),
+    }));
+  if (!methods.length)
+    throw new Error("Mobile wallet transaction signature boundary is unavailable");
+  const restore = () => {
+    for (const { property, descriptor } of methods) {
+      if (descriptor) Object.defineProperty(transaction, property, descriptor);
+      else delete transaction[property];
+    }
+  };
+  try {
+    for (const { property, original } of methods) {
+      Object.defineProperty(transaction, property, {
+        configurable: true,
+        writable: true,
+        value(publicKey, signature) {
+          const label = accountLabel(publicKey);
+          let canonical;
+          try { canonical = new PublicKey(label); }
+          catch { throw new Error("Mobile wallet returned an invalid signature public key"); }
+          return original.call(this, canonical, signature);
+        },
+      });
+    }
+  } catch {
+    try { restore(); } catch {}
+    throw new Error("Mobile wallet transaction signature boundary is unavailable");
+  }
+  return restore;
+}
+
 function createSigningProviderFacade(root, provider, getState) {
   if (!provider || (typeof provider !== "object" && typeof provider !== "function"))
     return provider;
@@ -147,35 +243,17 @@ function createSigningProviderFacade(root, provider, getState) {
       if (cached?.source === value) return cached.bound;
       const bound = property === "signTransaction"
         ? async (transaction, ...args) => {
-            const addSignature = transaction?.addSignature;
-            if (typeof addSignature !== "function")
-              return value.call(provider, transaction, ...args);
-            const ownDescriptor = Object.getOwnPropertyDescriptor(transaction, "addSignature");
             const PublicKey = root?.solanaWeb3?.PublicKey;
             if (typeof PublicKey !== "function")
               throw new Error("Mobile wallet signing requires the app PublicKey implementation");
+            const restore = installCanonicalSignatureBoundary(transaction, PublicKey);
+            let response;
             try {
-              Object.defineProperty(transaction, "addSignature", {
-                configurable: true,
-                writable: true,
-                value(publicKey, signature) {
-                  const label = accountLabel(publicKey);
-                  let canonical;
-                  try { canonical = new PublicKey(label); }
-                  catch { throw new Error("Mobile wallet returned an invalid signature public key"); }
-                  return addSignature.call(this, canonical, signature);
-                },
-              });
-            } catch {
-              throw new Error("Mobile wallet transaction signature boundary is unavailable");
-            }
-            try {
-              return await value.call(provider, transaction, ...args);
+              response = await value.call(provider, transaction, ...args);
             } finally {
-              if (ownDescriptor)
-                Object.defineProperty(transaction, "addSignature", ownDescriptor);
-              else delete transaction.addSignature;
+              restore();
             }
+            return normalizeMobileSignedResponse(root, response);
           }
         : value.bind(provider);
       boundMethods.set(property, { source: value, bound });
