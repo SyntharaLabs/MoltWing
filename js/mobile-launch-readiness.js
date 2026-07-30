@@ -184,8 +184,41 @@ export function installMobileX1MainnetRequest({ root = globalThis, doc = root?.d
   return installation;
 }
 
-if (typeof window !== "undefined" && typeof document !== "undefined")
+export function installMobileRewardDeferral({ root = globalThis } = {}) {
+  if (!isMobileWalletEnvironment(root)) return false;
+  const key = Symbol.for("moltwing.mobileRewardDeferral.v1");
+  if (root[key]) return true;
+  let controller = root.__moltwingReward || null;
+  let facade = null;
+  const expose = (value) => {
+    controller = value || null;
+    facade = controller
+      ? Object.freeze({
+          isReady: () => true,
+          enable: (...args) => controller.enable?.(...args),
+        })
+      : null;
+  };
+  expose(controller);
+  try {
+    Object.defineProperty(root, "__moltwingReward", {
+      configurable: true,
+      get: () => facade,
+      set: expose,
+    });
+  } catch {
+    if (controller) root.__moltwingReward = facade;
+  }
+  try {
+    Object.defineProperty(root, key, { value: true, configurable: true });
+  } catch {}
+  return true;
+}
+
+if (typeof window !== "undefined" && typeof document !== "undefined") {
   installMobileX1MainnetRequest({ root: window, doc: document });
+  installMobileRewardDeferral({ root: window });
+}
 
 export function createLaunchReadinessQueue({
   prime = () => {},

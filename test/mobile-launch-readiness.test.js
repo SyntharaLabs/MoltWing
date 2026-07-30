@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import { PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
 import {
   createLaunchReadinessQueue,
+  installMobileRewardDeferral,
   installMobileX1MainnetRequest,
 } from "../js/mobile-launch-readiness.js";
+import { launchWithWallet } from "../js/wallet.js";
 
 class FakePublicKey {
   constructor(value) { this.value = String(value?.toBase58?.() || value); }
@@ -205,6 +207,57 @@ test("mobile hook wraps a provider injected immediately before the wallet tap", 
   capture();
   await root.x1Wallet.connect();
   assert.deepEqual(received, { chain: "x1:mainnet" });
+});
+
+test("mobile Launch requires connection but defers reward approval until the separate action", async () => {
+  let enables = 0;
+  let opens = 0;
+  let launched = 0;
+  let connected = false;
+  const root = {
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  assert.equal(installMobileRewardDeferral({ root }), true);
+  root.__moltwingReward = {
+    isReady: () => false,
+    enable: async () => { enables += 1; return { ok: false }; },
+  };
+  const wallet = {
+    getState: () => ({ connected }),
+    open: () => { opens += 1; },
+  };
+  const options = {
+    wallet,
+    rewards: root.__moltwingReward,
+    requireWallet: true,
+    requireRewards: true,
+    onLaunch: async () => { launched += 1; },
+  };
+  assert.equal(await launchWithWallet(options), false);
+  assert.equal(opens, 1);
+  assert.equal(launched, 0);
+  assert.equal(enables, 0);
+  connected = true;
+  assert.equal(await launchWithWallet(options), true);
+  assert.equal(launched, 1);
+  assert.equal(enables, 0, "Launch never opens reward approval on mobile");
+  await root.__moltwingReward.enable();
+  assert.equal(enables, 1, "the separate reward action still reaches the real controller");
+});
+
+test("desktop reward readiness remains mandatory and unwrapped", () => {
+  const reward = { isReady: () => false, enable: async () => ({ ok: false }) };
+  const root = {
+    __moltwingReward: reward,
+    innerWidth: 1440,
+    navigator: { maxTouchPoints: 0 },
+    matchMedia: () => ({ matches: false }),
+  };
+  assert.equal(installMobileRewardDeferral({ root }), false);
+  assert.equal(root.__moltwingReward, reward);
+  assert.equal(root.__moltwingReward.isReady(), false);
 });
 
 test("an early mobile Start tap is primed synchronously, queued, and consumed exactly once", async () => {
