@@ -566,6 +566,7 @@ test("mobile X1 signer canonicalizes a key when native code bypasses instance wr
   };
   const state = {
     connected: true,
+    kind: "x1",
     address: address.toBase58(),
     runAddress: address.toBase58(),
     network: "x1:mainnet",
@@ -622,6 +623,7 @@ test("mobile X1 signer never swallows an unrelated prototype lookup error", asyn
   };
   const state = {
     connected: true,
+    kind: "x1",
     address: address.toBase58(),
     runAddress: address.toBase58(),
     network: "x1:mainnet",
@@ -651,11 +653,77 @@ test("mobile X1 signer never swallows an unrelated prototype lookup error", asyn
   assert.equal(Object.hasOwn(transaction, "_addSignature"), false);
 });
 
+test("mobile X1 signer rejects every near-match private-key error message", async () => {
+  const address = new PublicKey(new Uint8Array(32).fill(15));
+  const cases = [
+    ["TypeError", "cannot read properties of undefined (reading 'eq')"],
+    ["TypeError", "Cannot read properties of undefined (reading \"eq\")"],
+    ["TypeError", "Cannot read properties of undefined (reading 'eq')!"],
+    ["TypeError", "prefix: Cannot read properties of undefined (reading 'eq')"],
+    ["TypeError", "undefined is not an object (evaluating 'publickey._bn')"],
+    ["TypeError", "undefined is not an object (evaluating 'publicKey._bn') suffix"],
+    ["Error", "Cannot read properties of undefined (reading 'eq')"],
+  ];
+  for (const [name, message] of cases) {
+    const foreignError = runInNewContext(
+      `Object.assign(new Error(${JSON.stringify(message)}), { name: ${JSON.stringify(name)} })`,
+    );
+    const nativeKey = {
+      toBase58: () => address.toBase58(),
+      toBuffer: () => address.toBuffer(),
+      equals() { throw foreignError; },
+    };
+    const native = {
+      publicKey: nativeKey,
+      async signTransaction(transaction) {
+        transaction._compile();
+        Transaction.prototype._addSignature.call(
+          transaction,
+          nativeKey,
+          new Uint8Array(64).fill(7),
+        );
+        return transaction;
+      },
+    };
+    const state = {
+      connected: true,
+      kind: "x1",
+      address: address.toBase58(),
+      runAddress: address.toBase58(),
+      network: "x1:mainnet",
+    };
+    const root = {
+      solanaWeb3: { PublicKey, Transaction },
+      innerWidth: 390,
+      navigator: { maxTouchPoints: 5 },
+      matchMedia: () => ({ matches: true }),
+      __moltwingWallet: { getState: () => state, getProvider: () => native },
+    };
+    installMobileWalletApiFacade({ root });
+    const transaction = new Transaction({
+      feePayer: address,
+      recentBlockhash: address.toBase58(),
+    }).add(SystemProgram.transfer({
+      fromPubkey: address,
+      toPubkey: new PublicKey(new Uint8Array(32).fill(16)),
+      lamports: 1,
+    }));
+    let thrown;
+    try { await root.__moltwingWallet.getProvider().signTransaction(transaction); }
+    catch (error) { thrown = error; }
+    assert.equal(thrown, foreignError, `${name}: ${message}`);
+    assert.equal(Object.hasOwn(transaction, "addSignature"), false);
+    assert.equal(Object.hasOwn(transaction, "_addSignature"), false);
+  }
+});
+
 test("mobile signer facade normalizes a Backpack cross-realm transaction object", async () => {
   const keypair = Keypair.fromSeed(new Uint8Array(32).fill(23));
+  let receivedTransaction;
   const native = {
     publicKey: keypair.publicKey,
     async signTransaction(transaction) {
+      receivedTransaction = transaction;
       transaction.partialSign(keypair);
       const raw = transaction.serialize();
       return Object.create(null, {
@@ -665,6 +733,7 @@ test("mobile signer facade normalizes a Backpack cross-realm transaction object"
   };
   const state = {
     connected: true,
+    kind: "backpack",
     address: keypair.publicKey.toBase58(),
     runAddress: keypair.publicKey.toBase58(),
     network: "x1:mainnet",
@@ -691,6 +760,7 @@ test("mobile signer facade normalizes a Backpack cross-realm transaction object"
     lamports: 1,
   }));
   const response = await root.__moltwingWallet.getProvider().signTransaction(transaction);
+  assert.equal(receivedTransaction, transaction, "Backpack receives the exact original transaction");
   assert.ok(response._signedBytes instanceof Uint8Array);
   const normalized = normalizeSignedTransaction({ Transaction }, response);
   assert.equal(normalized.transaction.verifySignatures(), true);

@@ -194,9 +194,12 @@ function normalizeMobileSignedResponse(root, response) {
 
 function isPrivateKeyInteropError(error) {
   if (!error || typeof error !== "object" || error.name !== "TypeError") return false;
-  const message = String(error.message || "");
-  return /^(?:Cannot read properties of undefined \(reading ['"](?:_bn|eq|negative)['"]\)|undefined is not an object \(evaluating ['"]publickey\._bn['"]\))$/i
-    .test(message);
+  return new Set([
+    "Cannot read properties of undefined (reading '_bn')",
+    "Cannot read properties of undefined (reading 'eq')",
+    "Cannot read properties of undefined (reading 'negative')",
+    "undefined is not an object (evaluating 'publicKey._bn')",
+  ]).has(String(error.message || ""));
 }
 
 function signatureLookupView(signatures, expectedAddress) {
@@ -298,8 +301,11 @@ function createSigningProviderFacade(root, provider, getState) {
             const restore = installCanonicalSignatureBoundary(transaction, PublicKey);
             let response;
             try {
-              const expectedAddress = accountLabel(canonicalStateAccount(root, getState(), provider));
-              const signingTransaction = createSigningTransactionFacade(transaction, expectedAddress);
+              const state = getState();
+              const expectedAddress = accountLabel(canonicalStateAccount(root, state, provider));
+              const signingTransaction = state?.kind === "x1"
+                ? createSigningTransactionFacade(transaction, expectedAddress)
+                : transaction;
               response = await value.call(provider, signingTransaction, ...args);
               if (response === signingTransaction) response = transaction;
             } finally {
