@@ -30,22 +30,53 @@ function findMobileBackpackProvider(root) {
   );
 }
 
-function withRequestedX1Mainnet(result, account) {
-  const reported = result?.network ?? result?.chain ?? result?.chainId ?? result?.networkId;
-  if (reported != null && String(reported).trim())
+function networkLabels(result) {
+  return [result?.network, result?.chain, result?.chainId, result?.networkId]
+    .map((value) => String(value ?? "").trim())
+    .filter(Boolean);
+}
+
+function isGenericMainnet(label) {
+  return /^(mainnet|mainnet-beta)$/i.test(label);
+}
+
+function isExactX1Mainnet(label) {
+  return /^(x1:mainnet|x1 mainnet)$/i.test(label);
+}
+
+function withRequestedX1Mainnet(result, account, acceptGenericMainnet = false) {
+  const labels = networkLabels(result);
+  const genericMainnet = labels.some(isGenericMainnet);
+  const explicitConflict = labels.some(
+    (label) => !isGenericMainnet(label) && !isExactX1Mainnet(label),
+  );
+  const canonicalizeGenericMainnet =
+    acceptGenericMainnet && genericMainnet && !explicitConflict;
+  if (explicitConflict)
+    return result && typeof result === "object"
+      ? {
+          ...result,
+          publicKey: account || result.publicKey,
+          network: `NETWORK CONFLICT: ${labels.join(" | ")}`,
+        }
+      : result;
+  if (labels.length && !canonicalizeGenericMainnet)
     return result && typeof result === "object"
       ? { ...result, publicKey: account || result.publicKey }
       : result;
   if (result && typeof result === "object" && (result.publicKey || result.address))
-    return { ...result, publicKey: account || result.publicKey || result.address, chain: "x1:mainnet" };
+    return {
+      ...result,
+      publicKey: account || result.publicKey || result.address,
+      ...(canonicalizeGenericMainnet ? { network: "x1:mainnet" } : {}),
+      chain: "x1:mainnet",
+    };
   return { publicKey: account || null, chain: "x1:mainnet" };
 }
 
 function isRequestedOrReportedX1Mainnet(result) {
-  const reported = result?.network ?? result?.chain ?? result?.chainId ?? result?.networkId;
-  if (reported == null || !String(reported).trim()) return true;
-  const label = String(reported).trim().toLowerCase();
-  return label.includes("x1") && label.includes("mainnet");
+  const labels = networkLabels(result);
+  return !labels.length || labels.some(isExactX1Mainnet);
 }
 
 function accountLabel(value) {
@@ -62,7 +93,7 @@ function canonicalAccount(root, result, provider) {
   const PublicKey = root?.solanaWeb3?.PublicKey;
   if (!label || typeof PublicKey !== "function") return raw;
   try {
-    return raw instanceof PublicKey ? raw : new PublicKey(label);
+    return new PublicKey(label);
   } catch {
     return raw;
   }
@@ -82,7 +113,7 @@ function replaceProviderSlot(owner, key, provider, facade) {
   return owner[key] === facade;
 }
 
-function createMobileProviderFacade(root, provider, requestMainnet) {
+function createMobileProviderFacade(root, provider, requestMainnet, kind) {
   let connectedAccount = canonicalAccount(root, null, provider);
   let disconnected = false;
   const boundMethods = new Map();
@@ -108,7 +139,11 @@ function createMobileProviderFacade(root, provider, requestMainnet) {
         ? await provider.connect.call(provider, options)
         : await provider.connect.call(provider);
     const account = canonicalAccount(root, result, provider);
-    const normalized = withRequestedX1Mainnet(result, account);
+    const normalized = withRequestedX1Mainnet(
+      result,
+      account,
+      kind === "backpack",
+    );
     if (isRequestedOrReportedX1Mainnet(result) && !normalized.publicKey)
       throw new Error("Mobile wallet did not expose the connected account consistently");
     disconnected = false;
@@ -163,7 +198,7 @@ export function installMobileX1MainnetRequest({ root = globalThis, doc = root?.d
       available = true;
       if (installedMobileProviderFacades.has(provider)) continue;
       const facade = mobileProviderFacades.get(provider) ||
-        createMobileProviderFacade(root, provider, requestMainnet);
+        createMobileProviderFacade(root, provider, requestMainnet, kind);
       mobileProviderFacades.set(provider, facade);
       if (!installProviderFacade(root, provider, facade, kind)) continue;
       installedMobileProviderFacades.add(facade);

@@ -7,7 +7,8 @@ import {
   installMobileRewardDeferral,
   installMobileX1MainnetRequest,
 } from "../js/mobile-launch-readiness.js";
-import { launchWithWallet } from "../js/wallet.js";
+import { launchWithWallet, WalletController } from "../js/wallet.js";
+import { classifySigningContext } from "../js/reward.js";
 
 class FakePublicKey {
   constructor(value) { this.value = String(value?.toBase58?.() || value); }
@@ -100,6 +101,208 @@ test("mobile Backpack signer gets a canonical account and missing X1 Mainnet lab
   assert.equal(backpack.publicKey, "BackpackAddress333", "native Backpack state remains untouched");
 });
 
+test("mobile Backpack canonicalizes its generic mainnet-beta label to X1 Mainnet", async () => {
+  const address = new PublicKey(new Uint8Array(32).fill(8));
+  const backpack = {
+    publicKey: address.toBase58(),
+    async connect() {
+      return { publicKey: address.toBase58(), network: "mainnet-beta" };
+    },
+  };
+  const root = {
+    backpack,
+    solanaWeb3: { PublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  installMobileX1MainnetRequest({ root, doc: null });
+  const wallet = new WalletController({ root, retryDelay: 0 });
+  const connected = await wallet.connect("backpack");
+  assert.equal(connected.address, address.toBase58());
+  assert.equal(connected.network, "x1:mainnet");
+});
+
+test("mobile Backpack preserves an explicitly named non-X1 network conflict", async () => {
+  const address = new PublicKey(new Uint8Array(32).fill(8));
+  const backpack = {
+    publicKey: address.toBase58(),
+    async connect() {
+      return { publicKey: address.toBase58(), network: "solana:mainnet" };
+    },
+  };
+  const root = {
+    backpack,
+    solanaWeb3: { PublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  installMobileX1MainnetRequest({ root, doc: null });
+  const wallet = new WalletController({ root, retryDelay: 0 });
+  const connected = await wallet.connect("backpack");
+  assert.equal(connected.network, "NETWORK CONFLICT: solana:mainnet");
+});
+
+test("mobile Backpack never masks an explicit conflicting chain behind a generic network label", async () => {
+  const address = new PublicKey(new Uint8Array(32).fill(8));
+  const backpack = {
+    publicKey: address.toBase58(),
+    async connect() {
+      return {
+        publicKey: address.toBase58(),
+        network: "mainnet-beta",
+        chain: "solana:mainnet",
+      };
+    },
+  };
+  const root = {
+    backpack,
+    solanaWeb3: { PublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  installMobileX1MainnetRequest({ root, doc: null });
+  const connected = await root.backpack.connect();
+  assert.equal(connected.network, "NETWORK CONFLICT: mainnet-beta | solana:mainnet");
+  assert.equal(connected.chain, "solana:mainnet");
+});
+
+test("mobile Backpack accepts mainnet alias but preserves devnet behind an empty network field", async () => {
+  const address = new PublicKey(new Uint8Array(32).fill(8));
+  let response = { publicKey: address.toBase58(), network: "mainnet" };
+  const backpack = {
+    publicKey: address.toBase58(),
+    async connect() { return response; },
+  };
+  const root = {
+    backpack,
+    solanaWeb3: { PublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  installMobileX1MainnetRequest({ root, doc: null });
+  const generic = await root.backpack.connect();
+  assert.equal(generic.network, "x1:mainnet");
+  assert.equal(generic.chain, "x1:mainnet");
+  response = { publicKey: address.toBase58(), network: "", chain: "devnet" };
+  const conflict = await root.backpack.connect();
+  assert.equal(conflict.network, "NETWORK CONFLICT: devnet");
+  assert.equal(conflict.chain, "devnet");
+});
+
+test("mobile Backpack never discards populated numeric chain identifiers", async () => {
+  const address = new PublicKey(new Uint8Array(32).fill(8));
+  let response = {
+    publicKey: address.toBase58(),
+    network: "mainnet",
+    chainId: 0,
+  };
+  const backpack = {
+    publicKey: address.toBase58(),
+    async connect() { return response; },
+  };
+  const root = {
+    backpack,
+    solanaWeb3: { PublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  installMobileX1MainnetRequest({ root, doc: null });
+  const chainIdConflict = await root.backpack.connect();
+  assert.equal(chainIdConflict.network, "NETWORK CONFLICT: mainnet | 0");
+  assert.equal(chainIdConflict.chainId, 0);
+  assert.equal(chainIdConflict.chain, undefined);
+  response = {
+    publicKey: address.toBase58(),
+    network: "mainnet-beta",
+    networkId: 0,
+  };
+  const networkIdConflict = await root.backpack.connect();
+  assert.equal(networkIdConflict.network, "NETWORK CONFLICT: mainnet-beta | 0");
+  assert.equal(networkIdConflict.networkId, 0);
+  assert.equal(networkIdConflict.chain, undefined);
+});
+
+test("mobile Backpack conflicting metadata is blocked by the real signing classifier", async () => {
+  const address = new PublicKey(new Uint8Array(32).fill(8));
+  let response = {
+    publicKey: address.toBase58(),
+    network: "x1:mainnet",
+    chain: "solana:mainnet",
+  };
+  const backpack = {
+    publicKey: address.toBase58(),
+    async connect() { return response; },
+  };
+  const root = {
+    backpack,
+    solanaWeb3: { PublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  installMobileX1MainnetRequest({ root, doc: null });
+  const wallet = new WalletController({ root, retryDelay: 0 });
+  await wallet.connect("backpack");
+  wallet.pinRunAddress();
+  let context = classifySigningContext(wallet.snapshot());
+  assert.equal(context.ok, false);
+  assert.equal(context.code, "wrong-network");
+  response = {
+    publicKey: address.toBase58(),
+    chain: "x1:mainnet",
+    chainId: 0,
+  };
+  await wallet.connect("backpack");
+  context = classifySigningContext(wallet.snapshot());
+  assert.equal(context.ok, false);
+  assert.equal(context.code, "wrong-network");
+});
+
+test("mobile Backpack treats malformed X1 Mainnet substrings as explicit conflicts", async () => {
+  const address = new PublicKey(new Uint8Array(32).fill(8));
+  let network = "x1:notmainnet";
+  const backpack = {
+    publicKey: address.toBase58(),
+    async connect() { return { publicKey: address.toBase58(), network }; },
+  };
+  const root = {
+    backpack,
+    solanaWeb3: { PublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  installMobileX1MainnetRequest({ root, doc: null });
+  for (const malformed of ["x1:notmainnet", "x1:mainnetevil", "mainnetevil:x1"]) {
+    network = malformed;
+    const connected = await root.backpack.connect();
+    assert.equal(connected.network, `NETWORK CONFLICT: ${malformed}`);
+  }
+});
+
+test("malformed X1 substring without an account never enters the exact-X1 consistency path", async () => {
+  const backpack = {
+    publicKey: null,
+    async connect() { return { publicKey: "", network: "x1:mainnetevil" }; },
+  };
+  const root = {
+    backpack,
+    solanaWeb3: { PublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  installMobileX1MainnetRequest({ root, doc: null });
+  const connected = await root.backpack.connect();
+  assert.equal(connected.network, "NETWORK CONFLICT: x1:mainnetevil");
+  assert.equal(connected.publicKey, "");
+});
+
 test("mobile signer facade leaves native X1 signing state untouched", async () => {
   const nativeAddress = new PublicKey(new Uint8Array(32).fill(4));
   const nativeKey = {
@@ -146,6 +349,41 @@ test("mobile signer facade leaves native X1 signing state untouched", async () =
   assert.ok(signed.bytes.length > 0, "the real Solana transaction serializer completed");
 });
 
+test("mobile X1 rebuilds an incomplete prototype-compatible public key before transaction construction", async () => {
+  const address = new PublicKey(new Uint8Array(32).fill(7));
+  const incomplete = Object.create(PublicKey.prototype);
+  Object.defineProperties(incomplete, {
+    toBase58: { value: () => address.toBase58() },
+    toString: { value: () => address.toBase58() },
+  });
+  assert.ok(incomplete instanceof PublicKey);
+  assert.equal(incomplete._bn, undefined, "fixture reproduces the missing X1 Wallet internal");
+  const x1 = {
+    publicKey: incomplete,
+    async connect() { return { publicKey: incomplete, chain: "x1:mainnet" }; },
+  };
+  const root = {
+    x1,
+    solanaWeb3: { PublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  installMobileX1MainnetRequest({ root, doc: null });
+  const connected = await root.x1.connect();
+  assert.notEqual(connected.publicKey, incomplete);
+  assert.ok(connected.publicKey instanceof PublicKey);
+  const transaction = new Transaction({
+    feePayer: connected.publicKey,
+    recentBlockhash: new PublicKey(new Uint8Array(32).fill(9)).toBase58(),
+  }).add(new TransactionInstruction({
+    programId: SystemProgram.programId,
+    keys: [{ pubkey: connected.publicKey, isSigner: true, isWritable: true }],
+    data: new Uint8Array([1, 2, 3]),
+  }));
+  assert.doesNotThrow(() => transaction.serializeMessage());
+});
+
 test("mobile signer facade propagates genuine account changes and disconnects", async () => {
   const listeners = {};
   const x1 = {
@@ -179,7 +417,32 @@ test("mobile X1 adapter never overwrites an explicitly conflicting chain", async
     matchMedia: () => ({ matches: true }),
   };
   installMobileX1MainnetRequest({ root, doc: null });
-  assert.deepEqual(await root.x1.connect(), { publicKey: "MobileAddress", chain: "x1:testnet" });
+  assert.deepEqual(await root.x1.connect(), {
+    publicKey: "MobileAddress",
+    chain: "x1:testnet",
+    network: "NETWORK CONFLICT: x1:testnet",
+  });
+});
+
+test("mobile X1 never receives Backpack-only generic mainnet canonicalization", async () => {
+  const x1 = {
+    publicKey: "CurrentAddress222",
+    async connect(options) {
+      assert.equal(options.chain, "x1:mainnet");
+      return { publicKey: "CurrentAddress222", network: "mainnet-beta" };
+    },
+  };
+  const root = {
+    x1,
+    solanaWeb3: { PublicKey: FakePublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  installMobileX1MainnetRequest({ root, doc: null });
+  const result = await root.x1.connect();
+  assert.equal(result.network, "mainnet-beta");
+  assert.equal(result.chain, undefined);
 });
 
 test("mobile hook wraps a provider injected immediately before the wallet tap", async () => {
@@ -340,9 +603,9 @@ test("Windows touchscreen handheld stays on the desktop reward approval path", a
   assert.equal(launches, 1);
 });
 
-test("production entry point cache-busts the mobile reward-session bridge", async () => {
+test("production entry point cache-busts the physical mobile wallet correction", async () => {
   const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
-  assert.match(html, /mobile-launch-readiness\.js\?v=mobile-reward-session-v8/);
+  assert.match(html, /mobile-launch-readiness\.js\?v=mobile-wallet-production-v9/);
 });
 
 test("an early mobile Start tap is primed synchronously, queued, and consumed exactly once", async () => {
