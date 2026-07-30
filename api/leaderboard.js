@@ -1,91 +1,124 @@
 import { createHash } from "node:crypto";
+import pg from "pg";
 import {
   normalizeLeaderboardSubmission,
   sortLeaderboard,
 } from "../js/leaderboard.js";
 
-const SCORE_KEY = "moltwing:leaderboard:v1:scores";
-const ENTRY_KEY = "moltwing:leaderboard:v1:entries";
+const { Pool } = pg;
 const MAX_ENTRIES = 5000;
-const UPSERT_SCRIPT = `
-local previous = redis.call("ZSCORE", KEYS[1], ARGV[1])
-local updated = 0
-if (not previous) or (tonumber(ARGV[2]) > tonumber(previous)) then
-  redis.call("ZADD", KEYS[1], ARGV[2], ARGV[1])
-  redis.call("HSET", KEYS[2], ARGV[1], ARGV[3])
-  updated = 1
-end
-local excess = redis.call("ZCARD", KEYS[1]) - tonumber(ARGV[4])
-if excess > 0 then
-  local removed = redis.call("ZRANGE", KEYS[1], 0, excess - 1)
-  if #removed > 0 then
-    redis.call("ZREM", KEYS[1], unpack(removed))
-    redis.call("HDEL", KEYS[2], unpack(removed))
-  end
-end
-return updated
-`;
-const RATE_SCRIPT = `
-local count = redis.call("INCR", KEYS[1])
-if count == 1 then redis.call("EXPIRE", KEYS[1], ARGV[1]) end
-return count
+const TABLE = "public.moltwing_leaderboard_scores";
+const CREATE_SQL = `
+CREATE TABLE IF NOT EXISTS ${TABLE} (
+  address varchar(44) PRIMARY KEY,
+  score bigint NOT NULL CHECK (score >= 0 AND score <= 1000000000000),
+  level integer NOT NULL CHECK (level >= 1 AND level <= 10000),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS moltwing_leaderboard_rank_idx
+  ON ${TABLE} (score DESC, level DESC, updated_at ASC, address ASC);
 `;
 
-function configuration(env) {
-  const url = env.MOLTWING_LEADERBOARD_REST_URL || env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL;
-  const token = env.MOLTWING_LEADERBOARD_REST_TOKEN || env.KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) throw Object.assign(new Error("leaderboard storage is not configured"), { status: 503 });
-  return { url: url.replace(/\/$/, ""), token };
+let sharedPool = null;
+const rateBuckets = new Map();
+
+function databaseUrl(env) {
+  const value = String(env.DATABASE_URL || "").trim();
+  if (!value) throw Object.assign(new Error("leaderboard storage is not configured"), { status: 503 });
+  return value;
 }
 
-export function createUpstashLeaderboardStore({
-  fetchImpl = fetch,
+function defaultQuery(env) {
+  sharedPool ||= new Pool({
+    connectionString: databaseUrl(env),
+    max: 2,
+    idleTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 8_000,
+    allowExitOnIdle: true,
+  });
+  return (text, values) => sharedPool.query(text, values);
+}
+
+export function createPostgresLeaderboardStore({
   env = process.env,
+  query = null,
   now = () => new Date(),
 } = {}) {
-  const { url, token } = configuration(env);
-  async function command(parts) {
-    const response = await fetchImpl(url, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(parts),
-    });
-    if (!response.ok) throw new Error(`leaderboard storage HTTP ${response.status}`);
-    const payload = await response.json();
-    if (payload?.error) throw new Error("leaderboard storage command failed");
-    return payload?.result;
-  }
+  const execute = query || defaultQuery(env);
+  let ready = null;
+  const ensureReady = () => (ready ||= execute(CREATE_SQL));
   return Object.freeze({
     async list(limit = 10) {
-      const values = (await command(["HVALS", ENTRY_KEY])) || [];
-      const entries = values.flatMap((value) => {
-        try {
-          const parsed = JSON.parse(value), normalized = normalizeLeaderboardSubmission(parsed);
-          return normalized ? [{ ...normalized, updatedAt: String(parsed.updatedAt || "") }] : [];
-        } catch {
-          return [];
-        }
-      });
-      return sortLeaderboard(entries, limit);
+      await ensureReady();
+      const safeLimit = Math.max(1, Math.min(100, Math.floor(Number(limit) || 10)));
+      const result = await execute(
+        `SELECT address, score, level, updated_at
+           FROM ${TABLE}
+          ORDER BY score DESC, level DESC, updated_at ASC, address ASC
+          LIMIT $1`,
+        [safeLimit],
+      );
+      return sortLeaderboard(
+        result.rows.map((row) => ({
+          address: String(row.address),
+          score: Number(row.score),
+          level: Number(row.level),
+          updatedAt: new Date(row.updated_at).toISOString(),
+        })),
+        safeLimit,
+      );
     },
     async upsert(submission) {
-      const entry = { ...submission, updatedAt: now().toISOString() };
-      const updated = Number(await command([
-        "EVAL", UPSERT_SCRIPT, "2", SCORE_KEY, ENTRY_KEY,
-        submission.address, String(submission.score), JSON.stringify(entry), String(MAX_ENTRIES),
-      ])) === 1;
-      const personalBest = Number(await command(["ZSCORE", SCORE_KEY, submission.address]));
-      return { updated, personalBest };
+      await ensureReady();
+      const updatedAt = now().toISOString();
+      const result = await execute(
+        `WITH upserted AS (
+           INSERT INTO ${TABLE} (address, score, level, updated_at)
+           VALUES ($1, $2, $3, $4)
+           ON CONFLICT (address) DO UPDATE SET
+             score = EXCLUDED.score,
+             level = EXCLUDED.level,
+             updated_at = EXCLUDED.updated_at
+           WHERE EXCLUDED.score > ${TABLE}.score
+           RETURNING score
+         )
+         SELECT EXISTS(SELECT 1 FROM upserted) AS updated,
+                COALESCE(
+                  (SELECT score FROM upserted),
+                  (SELECT score FROM ${TABLE} WHERE address = $1)
+                ) AS personal_best`,
+        [submission.address, submission.score, submission.level, updatedAt],
+      );
+      const row = result.rows[0] || {};
+      if (row.updated) {
+        await execute(
+          `DELETE FROM ${TABLE}
+            WHERE address IN (
+              SELECT address FROM ${TABLE}
+              ORDER BY score DESC, level DESC, updated_at ASC, address ASC
+              OFFSET $1
+            )`,
+          [MAX_ENTRIES],
+        );
+      }
+      return { updated: Boolean(row.updated), personalBest: Number(row.personal_best) };
     },
     async rateAllowed(identifier, limit = 30, seconds = 60) {
-      const digest = createHash("sha256").update(String(identifier || "unknown")).digest("hex").slice(0, 24);
-      const count = Number(await command([
-        "EVAL", RATE_SCRIPT, "1", `moltwing:leaderboard:v1:rate:${digest}`, String(seconds),
-      ]));
-      return count <= limit;
+      const digest = createHash("sha256")
+        .update(String(identifier || "unknown"))
+        .digest("hex")
+        .slice(0, 24);
+      const current = Date.now(), windowMs = seconds * 1000;
+      const bucket = rateBuckets.get(digest);
+      if (!bucket || current >= bucket.expiresAt) {
+        rateBuckets.set(digest, { count: 1, expiresAt: current + windowMs });
+        if (rateBuckets.size > 1000)
+          for (const [key, value] of rateBuckets)
+            if (current >= value.expiresAt) rateBuckets.delete(key);
+        return true;
+      }
+      bucket.count += 1;
+      return bucket.count <= limit;
     },
   });
 }
@@ -114,12 +147,14 @@ function requestedLimit(req) {
 
 function clientIdentity(req) {
   const forwarded = req.headers?.["x-forwarded-for"];
-  return String(Array.isArray(forwarded) ? forwarded[0] : forwarded || req.socket?.remoteAddress || "unknown").split(",")[0].trim();
+  return String(Array.isArray(forwarded) ? forwarded[0] : forwarded || req.socket?.remoteAddress || "unknown")
+    .split(",")[0]
+    .trim();
 }
 
 export function createLeaderboardApi({ store = null, env = process.env } = {}) {
   let resolvedStore = store;
-  const getStore = () => (resolvedStore ||= createUpstashLeaderboardStore({ env }));
+  const getStore = () => (resolvedStore ||= createPostgresLeaderboardStore({ env }));
   return async function leaderboardApi(req, res) {
     try {
       const activeStore = getStore();
@@ -134,10 +169,7 @@ export function createLeaderboardApi({ store = null, env = process.env } = {}) {
       const submission = normalizeLeaderboardSubmission(requestBody(req));
       if (!submission) return send(res, 400, { error: "invalid leaderboard entry" });
       const result = await activeStore.upsert(submission);
-      return send(res, 200, {
-        ...result,
-        entries: await activeStore.list(10),
-      });
+      return send(res, 200, { ...result, entries: await activeStore.list(10) });
     } catch (error) {
       return send(res, Number(error?.status) || 503, { error: "leaderboard unavailable" });
     }
