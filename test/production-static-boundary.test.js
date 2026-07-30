@@ -7,8 +7,8 @@ import { join, relative, resolve } from "node:path";
 const DOMAIN = Buffer.from("moltwing-frontend-tree-v1\0", "utf8");
 const EXPECTED = Object.freeze({
   files: 225,
-  bytes: 94493082,
-  treeSha256V1: "372c33eda622354cff9cc7cb661edb1129a3c6a4fb5ac3d87de17dcc6aa34337",
+  bytes: 94494380,
+  treeSha256V1: "a42d686a444c843f441a673fc545dac98aa5bdb5de89b1c7b51cdf601c71a35d",
 });
 
 function u32(value) {

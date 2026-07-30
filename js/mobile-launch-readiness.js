@@ -1,5 +1,6 @@
-const wrappedMobileX1Providers = new WeakSet();
-const mobileX1InstallationKey = Symbol.for("moltwing.mobileX1MainnetRequest");
+const mobileProviderFacades = new WeakMap();
+const installedMobileProviderFacades = new WeakSet();
+const mobileX1InstallationKey = Symbol.for("moltwing.mobileWalletCompatibility.v5");
 
 function isMobileWalletEnvironment(root) {
   const width = Number(root?.innerWidth || root?.document?.documentElement?.clientWidth || 0);
@@ -64,32 +65,83 @@ function canonicalAccount(root, result, provider) {
   }
 }
 
-function providerAccountMatches(providerAccount, expectedAccount) {
-  if (accountLabel(providerAccount) !== accountLabel(expectedAccount)) return false;
-  return typeof expectedAccount?.toBuffer !== "function" || typeof providerAccount?.toBuffer === "function";
-}
-
-function synchronizeProviderAccount(provider, account) {
-  if (!provider || !account) return false;
-  const expected = accountLabel(account);
-  if (!expected) return false;
-  if (providerAccountMatches(provider.publicKey, account)) return true;
+function replaceProviderSlot(owner, key, provider, facade) {
+  if (!owner || owner[key] !== provider) return false;
+  try { owner[key] = facade; } catch {}
+  if (owner[key] === facade) return true;
   try {
-    if ("_publicKey" in provider) provider._publicKey = account;
-  } catch {}
-  if (providerAccountMatches(provider.publicKey, account)) return true;
-  try {
-    provider.publicKey = account;
-  } catch {}
-  if (providerAccountMatches(provider.publicKey, account)) return true;
-  try {
-    Object.defineProperty(provider, "publicKey", {
-      value: account,
+    Object.defineProperty(owner, key, {
+      value: facade,
       writable: true,
       configurable: true,
     });
   } catch {}
-  return providerAccountMatches(provider.publicKey, account);
+  return owner[key] === facade;
+}
+
+function createMobileProviderFacade(root, provider, requestMainnet) {
+  let connectedAccount = canonicalAccount(root, null, provider);
+  let disconnected = false;
+  const boundMethods = new Map();
+  try {
+    provider.on?.("accountChanged", (account) => {
+      disconnected = !account;
+      connectedAccount = account
+        ? canonicalAccount(root, { publicKey: account }, provider)
+        : null;
+    });
+    provider.on?.("disconnect", () => {
+      disconnected = true;
+      connectedAccount = null;
+    });
+  } catch {}
+  const connect = async function (options) {
+    const result = requestMainnet
+      ? await provider.connect.call(provider, {
+          ...(options && typeof options === "object" ? options : {}),
+          chain: "x1:mainnet",
+        })
+      : arguments.length
+        ? await provider.connect.call(provider, options)
+        : await provider.connect.call(provider);
+    const account = canonicalAccount(root, result, provider);
+    const normalized = withRequestedX1Mainnet(result, account);
+    if (isRequestedOrReportedX1Mainnet(result) && !normalized.publicKey)
+      throw new Error("Mobile wallet did not expose the connected account consistently");
+    disconnected = false;
+    connectedAccount = normalized.publicKey || connectedAccount;
+    return normalized;
+  };
+  const facade = new Proxy(Object.create(null), {
+    get(_surface, property) {
+      if (property === "publicKey")
+        return disconnected ? null : connectedAccount || canonicalAccount(root, null, provider);
+      if (property === "connect") return connect;
+      const value = Reflect.get(provider, property, provider);
+      if (typeof value !== "function") return value;
+      const cached = boundMethods.get(property);
+      if (cached?.source === value) return cached.bound;
+      const bound = value.bind(provider);
+      boundMethods.set(property, { source: value, bound });
+      return bound;
+    },
+    has(_surface, property) { return property === "connect" || property in provider; },
+  });
+  return facade;
+}
+
+function installProviderFacade(root, provider, facade, kind) {
+  let installed = false;
+  const rootKeys = kind === "x1"
+    ? ["x1Wallet", "x1wallet", "x1"]
+    : ["backpack"];
+  for (const key of rootKeys)
+    installed = replaceProviderSlot(root, key, provider, facade) || installed;
+  if (root?.solana === provider)
+    installed = replaceProviderSlot(root, "solana", provider, facade) || installed;
+  if (kind === "backpack" && root?.xnft?.solana === provider)
+    installed = replaceProviderSlot(root.xnft, "solana", provider, facade) || installed;
+  return installed;
 }
 
 export function installMobileX1MainnetRequest({ root = globalThis, doc = root?.document } = {}) {
@@ -100,39 +152,18 @@ export function installMobileX1MainnetRequest({ root = globalThis, doc = root?.d
   const wrap = () => {
     let available = false;
     const candidates = [
-      { provider: findMobileX1Provider(root), requestMainnet: true },
-      { provider: findMobileBackpackProvider(root), requestMainnet: false },
+      { provider: findMobileX1Provider(root), requestMainnet: true, kind: "x1" },
+      { provider: findMobileBackpackProvider(root), requestMainnet: false, kind: "backpack" },
     ];
-    for (const { provider, requestMainnet } of candidates) {
+    for (const { provider, requestMainnet, kind } of candidates) {
       if (!provider || typeof provider.connect !== "function") continue;
       available = true;
-      if (wrappedMobileX1Providers.has(provider)) continue;
-      const originalConnect = provider.connect;
-      const mainnetConnect = async function (options) {
-        const result = requestMainnet
-          ? await originalConnect.call(this, {
-              ...(options && typeof options === "object" ? options : {}),
-              chain: "x1:mainnet",
-            })
-          : arguments.length
-            ? await originalConnect.call(this, options)
-            : await originalConnect.call(this);
-        const account = canonicalAccount(root, result, provider);
-        const normalized = withRequestedX1Mainnet(result, account);
-        if (
-          isRequestedOrReportedX1Mainnet(result) &&
-          normalized.publicKey &&
-          !synchronizeProviderAccount(provider, normalized.publicKey)
-        ) throw new Error("Mobile wallet did not expose the connected account consistently");
-        return normalized;
-      };
-      try {
-        provider.connect = mainnetConnect;
-      } catch {
-        continue;
-      }
-      if (provider.connect !== mainnetConnect) continue;
-      wrappedMobileX1Providers.add(provider);
+      if (installedMobileProviderFacades.has(provider)) continue;
+      const facade = mobileProviderFacades.get(provider) ||
+        createMobileProviderFacade(root, provider, requestMainnet);
+      mobileProviderFacades.set(provider, facade);
+      if (!installProviderFacade(root, provider, facade, kind)) continue;
+      installedMobileProviderFacades.add(facade);
     }
     return available;
   };

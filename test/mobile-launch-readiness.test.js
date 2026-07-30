@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
 import {
   createLaunchReadinessQueue,
   installMobileX1MainnetRequest,
@@ -28,7 +29,7 @@ test("mobile X1 provider receives and returns an explicit mainnet chain", async 
   };
   const hook = installMobileX1MainnetRequest({ root, doc: null });
   assert.equal(hook.active, true);
-  const result = await x1.connect();
+  const result = await root.x1.connect();
   assert.deepEqual(received, { chain: "x1:mainnet" });
   assert.deepEqual(result, { publicKey: "MobileAddress", chain: "x1:mainnet" });
 });
@@ -63,12 +64,13 @@ test("mobile X1 adapter canonicalizes and synchronizes the successful connect ac
     matchMedia: () => ({ matches: true }),
   };
   installMobileX1MainnetRequest({ root, doc: null });
-  const result = await x1.connect();
+  const result = await root.x1.connect();
   assert.ok(result.publicKey instanceof FakePublicKey);
   assert.equal(result.publicKey.toBase58(), "CurrentAddress222");
   assert.equal(result.publicKey.toBuffer().length, 32);
   assert.equal(result.chain, "x1:mainnet");
-  assert.equal(x1.publicKey, result.publicKey);
+  assert.equal(root.x1.publicKey, result.publicKey);
+  assert.equal(x1.publicKey, stale, "native X1 provider state remains untouched");
 });
 
 test("mobile Backpack signer gets a canonical account and missing X1 Mainnet label", async () => {
@@ -87,11 +89,80 @@ test("mobile Backpack signer gets a canonical account and missing X1 Mainnet lab
     matchMedia: () => ({ matches: true }),
   };
   installMobileX1MainnetRequest({ root, doc: null });
-  const result = await backpack.connect();
+  const result = await root.backpack.connect();
   assert.ok(result.publicKey instanceof FakePublicKey);
   assert.equal(result.publicKey.toBase58(), "BackpackAddress333");
   assert.equal(result.chain, "x1:mainnet");
-  assert.equal(backpack.publicKey, result.publicKey);
+  assert.equal(root.backpack.publicKey, result.publicKey);
+  assert.equal(backpack.publicKey, "BackpackAddress333", "native Backpack state remains untouched");
+});
+
+test("mobile signer facade leaves native X1 signing state untouched", async () => {
+  const nativeAddress = new PublicKey(new Uint8Array(32).fill(4));
+  const nativeKey = {
+    _bn: { native: true },
+    toBase58: () => nativeAddress.toBase58(),
+    toBuffer: () => new Uint8Array(32).fill(4),
+  };
+  const x1 = {
+    _publicKey: nativeKey,
+    get publicKey() { return this._publicKey; },
+    async connect() { return { publicKey: nativeKey, chain: "x1:mainnet" }; },
+    async signTransaction(transaction) {
+      assert.equal(this, x1, "native signer keeps its original receiver");
+      assert.equal(this._publicKey, nativeKey, "adapter never mutates wallet-private key state");
+      assert.ok(this.publicKey._bn, "wallet-native key internals remain available");
+      return {
+        transaction,
+        bytes: transaction.serialize({ requireAllSignatures: false, verifySignatures: false }),
+      };
+    },
+  };
+  const root = {
+    x1,
+    solanaWeb3: { PublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  installMobileX1MainnetRequest({ root, doc: null });
+  assert.notEqual(root.x1, x1, "the dApp receives a facade instead of a mutated signer");
+  const connected = await root.x1.connect();
+  assert.ok(connected.publicKey instanceof PublicKey);
+  assert.ok(root.x1.publicKey instanceof PublicKey);
+  assert.equal(x1._publicKey, nativeKey);
+  const transaction = new Transaction({
+    feePayer: connected.publicKey,
+    recentBlockhash: new PublicKey(new Uint8Array(32).fill(9)).toBase58(),
+  }).add(new TransactionInstruction({
+    programId: SystemProgram.programId,
+    keys: [{ pubkey: connected.publicKey, isSigner: true, isWritable: true }],
+    data: new Uint8Array([1, 2, 3]),
+  }));
+  const signed = await root.x1.signTransaction(transaction);
+  assert.ok(signed.bytes.length > 0, "the real Solana transaction serializer completed");
+});
+
+test("mobile signer facade propagates genuine account changes and disconnects", async () => {
+  const listeners = {};
+  const x1 = {
+    publicKey: { toBase58: () => "InitialAddress555" },
+    on(event, listener) { listeners[event] = listener; },
+    async connect() { return { publicKey: "ConnectedAddress666", chain: "x1:mainnet" }; },
+  };
+  const root = {
+    x1,
+    solanaWeb3: { PublicKey: FakePublicKey },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  installMobileX1MainnetRequest({ root, doc: null });
+  await root.x1.connect();
+  listeners.accountChanged({ toBase58: () => "ChangedAddress777" });
+  assert.equal(root.x1.publicKey.toBase58(), "ChangedAddress777");
+  listeners.disconnect();
+  assert.equal(root.x1.publicKey, null);
 });
 
 test("mobile X1 adapter never overwrites an explicitly conflicting chain", async () => {
@@ -105,7 +176,7 @@ test("mobile X1 adapter never overwrites an explicitly conflicting chain", async
     matchMedia: () => ({ matches: true }),
   };
   installMobileX1MainnetRequest({ root, doc: null });
-  assert.deepEqual(await x1.connect(), { publicKey: "MobileAddress", chain: "x1:testnet" });
+  assert.deepEqual(await root.x1.connect(), { publicKey: "MobileAddress", chain: "x1:testnet" });
 });
 
 test("mobile hook wraps a provider injected immediately before the wallet tap", async () => {
@@ -125,7 +196,12 @@ test("mobile hook wraps a provider injected immediately before the wallet tap", 
     removeEventListener() {},
   };
   installMobileX1MainnetRequest({ root, doc });
-  root.x1Wallet = { async connect(options) { received = options; } };
+  root.x1Wallet = {
+    async connect(options) {
+      received = options;
+      return { publicKey: "InjectedMobileAddress" };
+    },
+  };
   capture();
   await root.x1Wallet.connect();
   assert.deepEqual(received, { chain: "x1:mainnet" });
