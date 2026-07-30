@@ -192,6 +192,55 @@ function normalizeMobileSignedResponse(root, response) {
   return { _signedBytes: copied };
 }
 
+function isPrivateKeyInteropError(error) {
+  if (!error || typeof error !== "object" || error.name !== "TypeError") return false;
+  const message = String(error.message || "");
+  return /^(?:Cannot read properties of undefined \(reading ['"](?:_bn|eq|negative)['"]\)|undefined is not an object \(evaluating ['"]publickey\._bn['"]\))$/i
+    .test(message);
+}
+
+function signatureLookupView(signatures, expectedAddress) {
+  return new Proxy(signatures, {
+    get(target, property, receiver) {
+      if (property !== "findIndex") return Reflect.get(target, property, receiver);
+      return (predicate, thisArg) => {
+        try {
+          return Array.prototype.findIndex.call(target, predicate, thisArg);
+        } catch (error) {
+          if (!isPrivateKeyInteropError(error)) throw error;
+          const matches = [];
+          for (let index = 0; index < target.length; index += 1) {
+            if (accountLabel(target[index]?.publicKey) === expectedAddress) matches.push(index);
+          }
+          return matches.length === 1 ? matches[0] : -1;
+        }
+      };
+    },
+  });
+}
+
+function createSigningTransactionFacade(transaction, expectedAddress) {
+  if (!expectedAddress || (!transaction || (typeof transaction !== "object" && typeof transaction !== "function")))
+    throw new Error("Mobile wallet transaction signer lookup is unavailable");
+  const views = new WeakMap();
+  return new Proxy(transaction, {
+    get(target, property, receiver) {
+      if (property !== "signatures") return Reflect.get(target, property, receiver);
+      const signatures = Reflect.get(target, property, target);
+      if (!Array.isArray(signatures)) return signatures;
+      let view = views.get(signatures);
+      if (!view) {
+        view = signatureLookupView(signatures, expectedAddress);
+        views.set(signatures, view);
+      }
+      return view;
+    },
+    set(target, property, value) {
+      return Reflect.set(target, property, value, target);
+    },
+  });
+}
+
 function installCanonicalSignatureBoundary(transaction, PublicKey) {
   const methods = ["addSignature", "_addSignature"]
     .filter((property) => typeof transaction?.[property] === "function")
@@ -249,7 +298,10 @@ function createSigningProviderFacade(root, provider, getState) {
             const restore = installCanonicalSignatureBoundary(transaction, PublicKey);
             let response;
             try {
-              response = await value.call(provider, transaction, ...args);
+              const expectedAddress = accountLabel(canonicalStateAccount(root, getState(), provider));
+              const signingTransaction = createSigningTransactionFacade(transaction, expectedAddress);
+              response = await value.call(provider, signingTransaction, ...args);
+              if (response === signingTransaction) response = transaction;
             } finally {
               restore();
             }

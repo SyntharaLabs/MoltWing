@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { runInNewContext } from "node:vm";
 import { Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
 import {
   createLaunchReadinessQueue,
@@ -539,6 +540,115 @@ test("mobile wallet API facade works when injected X1 globals are read-only", as
   assert.equal(Object.hasOwn(transaction, "addSignature"), false);
   assert.equal(Object.hasOwn(transaction, "_addSignature"), false);
   assert.equal(incompleteKey._bn, undefined, "native wallet key remains untouched");
+});
+
+test("mobile X1 signer canonicalizes a key when native code bypasses instance wrappers", async () => {
+  const address = new PublicKey(new Uint8Array(32).fill(12));
+  const incompleteKey = Object.create(PublicKey.prototype);
+  const foreignPrivateKeyError = runInNewContext(
+    `new TypeError("Cannot read properties of undefined (reading 'eq')")`,
+  );
+  incompleteKey.toBase58 = () => address.toBase58();
+  incompleteKey.toBuffer = () => address.toBuffer();
+  incompleteKey.equals = () => { throw foreignPrivateKeyError; };
+  const native = {
+    publicKey: incompleteKey,
+    async signTransaction(transaction) {
+      assert.equal(this, native);
+      transaction._compile();
+      Transaction.prototype._addSignature.call(
+        transaction,
+        this.publicKey,
+        new Uint8Array(64).fill(8),
+      );
+      return transaction;
+    },
+  };
+  const state = {
+    connected: true,
+    address: address.toBase58(),
+    runAddress: address.toBase58(),
+    network: "x1:mainnet",
+  };
+  const root = {
+    solanaWeb3: { PublicKey, Transaction },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+    __moltwingWallet: {
+      getState: () => state,
+      getProvider: () => native,
+      pinRunAddress: () => state.runAddress,
+      open() {},
+    },
+  };
+  installMobileWalletApiFacade({ root });
+  const transaction = new Transaction({
+    feePayer: address,
+    recentBlockhash: address.toBase58(),
+  });
+  transaction.add(new TransactionInstruction({
+    programId: SystemProgram.programId,
+    keys: [{ pubkey: address, isSigner: true, isWritable: false }],
+    data: new Uint8Array(),
+  }));
+  const signed = await root.__moltwingWallet.getProvider().signTransaction(transaction);
+  assert.equal(signed, transaction);
+  assert.equal(transaction.signatures.length, 1);
+  assert.ok(transaction.signatures[0].publicKey instanceof PublicKey);
+  assert.equal(incompleteKey._bn, undefined, "native wallet key remains untouched");
+});
+
+test("mobile X1 signer never swallows an unrelated prototype lookup error", async () => {
+  const address = new PublicKey(new Uint8Array(32).fill(13));
+  const nativeKey = {
+    toBase58: () => address.toBase58(),
+    toBuffer: () => address.toBuffer(),
+    equals() { throw new TypeError("unrelated signer lookup exploded"); },
+  };
+  let calls = 0;
+  const native = {
+    publicKey: nativeKey,
+    async signTransaction(transaction) {
+      calls += 1;
+      transaction._compile();
+      Transaction.prototype._addSignature.call(
+        transaction,
+        nativeKey,
+        new Uint8Array(64).fill(9),
+      );
+      return transaction;
+    },
+  };
+  const state = {
+    connected: true,
+    address: address.toBase58(),
+    runAddress: address.toBase58(),
+    network: "x1:mainnet",
+  };
+  const root = {
+    solanaWeb3: { PublicKey, Transaction },
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+    __moltwingWallet: { getState: () => state, getProvider: () => native },
+  };
+  installMobileWalletApiFacade({ root });
+  const transaction = new Transaction({
+    feePayer: address,
+    recentBlockhash: address.toBase58(),
+  }).add(SystemProgram.transfer({
+    fromPubkey: address,
+    toPubkey: new PublicKey(new Uint8Array(32).fill(14)),
+    lamports: 1,
+  }));
+  await assert.rejects(
+    root.__moltwingWallet.getProvider().signTransaction(transaction),
+    /unrelated signer lookup exploded/,
+  );
+  assert.equal(calls, 1);
+  assert.equal(Object.hasOwn(transaction, "addSignature"), false);
+  assert.equal(Object.hasOwn(transaction, "_addSignature"), false);
 });
 
 test("mobile signer facade normalizes a Backpack cross-realm transaction object", async () => {
@@ -1145,7 +1255,7 @@ test("Windows touchscreen handheld stays on the desktop reward approval path", a
 
 test("production entry point cache-busts the physical mobile wallet correction", async () => {
   const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
-  assert.match(html, /mobile-launch-readiness\.js\?v=mobile-wallet-signer-interop-v12/);
+  assert.match(html, /mobile-launch-readiness\.js\?v=mobile-x1-prototype-signing-v13/);
 });
 
 test("an early mobile Start tap is primed synchronously, queued, and consumed exactly once", async () => {
