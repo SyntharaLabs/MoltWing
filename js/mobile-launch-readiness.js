@@ -7,7 +7,10 @@ function isMobileWalletEnvironment(root) {
   const narrow = width > 0 && width <= 900;
   const coarse = Boolean(root?.matchMedia?.("(pointer: coarse)")?.matches);
   const touch = Number(root?.navigator?.maxTouchPoints || 0) > 0;
-  return narrow && (coarse || touch);
+  const userAgent = String(root?.navigator?.userAgent || "");
+  const platform = String(root?.navigator?.platform || "");
+  const windows = /Windows/i.test(userAgent) || /^Win/i.test(platform);
+  return !windows && narrow && (coarse || touch);
 }
 
 function findMobileX1Provider(root) {

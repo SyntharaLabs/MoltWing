@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
 import {
   createLaunchReadinessQueue,
@@ -258,6 +259,53 @@ test("desktop reward readiness remains mandatory and unwrapped", () => {
   assert.equal(installMobileRewardDeferral({ root }), false);
   assert.equal(root.__moltwingReward, reward);
   assert.equal(root.__moltwingReward.isReady(), false);
+});
+
+test("Windows touchscreen handheld stays on the desktop reward approval path", async () => {
+  let ready = false;
+  let enables = 0;
+  let launches = 0;
+  const reward = {
+    isReady: () => ready,
+    enable: async () => {
+      enables += 1;
+      ready = true;
+      return { ok: true, outcome: "confirmed" };
+    },
+  };
+  const x1 = { async connect() { return { publicKey: "ClawAddress" }; } };
+  const root = {
+    x1,
+    __moltwingReward: reward,
+    innerWidth: 800,
+    navigator: {
+      maxTouchPoints: 10,
+      platform: "Win32",
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36 Brave/128",
+    },
+    matchMedia: (query) => ({ matches: query === "(pointer: coarse)" }),
+  };
+
+  const providerHook = installMobileX1MainnetRequest({ root, doc: null });
+  assert.equal(providerHook.active, false, "Windows must not receive the mobile provider facade");
+  assert.equal(installMobileRewardDeferral({ root }), false, "Windows must not defer reward approval");
+  assert.equal(root.__moltwingReward, reward);
+
+  const launched = await launchWithWallet({
+    wallet: { getState: () => ({ connected: true }) },
+    rewards: root.__moltwingReward,
+    requireWallet: true,
+    requireRewards: true,
+    onLaunch: async () => { launches += 1; },
+  });
+  assert.equal(launched, true);
+  assert.equal(enables, 1, "Launch prepares the desktop reward session");
+  assert.equal(launches, 1);
+});
+
+test("production entry point cache-busts the Windows handheld classifier", async () => {
+  const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(html, /mobile-launch-readiness\.js\?v=windows-handheld-desktop-v7/);
 });
 
 test("an early mobile Start tap is primed synchronously, queued, and consumed exactly once", async () => {
