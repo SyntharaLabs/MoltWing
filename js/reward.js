@@ -516,6 +516,7 @@ export class RewardController {
     this.makeClient = makeClient;
     this.storage = root.localStorage;
     this.enableButton = doc.querySelector("#reward-enable");
+    this.dismissPendingButton = doc.querySelector("#reward-dismiss-pending");
     this.rewardState = doc.querySelector("#wallet-reward-state");
     this.panel = doc.querySelector("#level-reward");
     this.preview = doc.querySelector("#reward-preview");
@@ -528,6 +529,7 @@ export class RewardController {
     this.claimContext = null;
     this.skipArmed = false;
     this.busy = false;
+    this.dismissiblePending = false;
     this.pending = readPendingReward(this.storage);
     if (this.pending && !this.pending.signature) {
       clearPendingReward(this.storage);
@@ -541,6 +543,7 @@ export class RewardController {
       this.enableButton.disabled = !this.pending.signature;
     }
     this.enableButton?.addEventListener("click", () => this.enable());
+    this.dismissPendingButton?.addEventListener("click", () => this.dismissUnresolvedPending());
     this.claimButton?.addEventListener("click", () => this.claim());
     this.nextButton?.addEventListener("click", (event) => this.captureNavigation(event), true);
     this.restartButton?.addEventListener("click", (event) => this.captureNavigation(event), true);
@@ -562,7 +565,37 @@ export class RewardController {
   clearPending() {
     this.pending = null;
     clearPendingReward(this.storage);
+    this.dismissiblePending = false;
+    if (this.dismissPendingButton) this.dismissPendingButton.hidden = true;
     this.updateNavigationLock();
+  }
+
+  offerPendingDismiss(result) {
+    this.dismissiblePending = Boolean(
+      this.pending?.kind === "claim"
+      && this.pending.signature
+      && result?.outcome === "uncertain",
+    );
+    if (!this.dismissPendingButton) return;
+    this.dismissPendingButton.hidden = !this.dismissiblePending;
+    if (this.dismissiblePending)
+      this.dismissPendingButton.textContent = "DISMISS UNRESOLVED LOCAL RECORD";
+  }
+
+  dismissUnresolvedPending() {
+    if (!this.dismissiblePending || this.pending?.kind !== "claim" || !this.pending.signature) return false;
+    const approved = this.root.confirm?.(
+      "X1 Mainnet cannot currently find this prior reward transaction. Dismissing removes only this browser's local recovery record. It does not cancel, reverse, or rebroadcast any transaction. Continue?",
+    ) === true;
+    if (!approved) return false;
+    this.clearPending();
+    this.enableButton.textContent = "ENABLE LEVEL REWARDS";
+    this.enableButton.title = "";
+    if (this.rewardState) this.rewardState.textContent = "REWARDS APPROVAL";
+    const visibleStatus = this.doc.querySelector("#asset-error");
+    if (visibleStatus)
+      visibleStatus.textContent = "LOCAL RECOVERY RECORD DISMISSED. CLICK LAUNCH TO PREPARE A NEW REWARD SESSION.";
+    return true;
   }
 
   navigationBlocked() {
@@ -633,19 +666,45 @@ export class RewardController {
   }
 
   async enableOnce() {
-    if (this.busy || this.pending?.kind === "claim") return;
-    if (this.pending?.kind === "session" && !this.pending.signature) return;
+    if (this.busy)
+      return { ok: false, outcome: "retryable", message: "A wallet action is already in progress", sig: null };
     const current = this.wallet.getState();
-    if (!current.connected) return this.wallet.open();
+    if (!current.connected) {
+      this.wallet.open();
+      return { ok: false, outcome: "retryable", message: "Connect X1 Wallet before launching MoltWing", sig: null };
+    }
+    if (this.pending?.kind === "claim") {
+      if (current.address !== this.pending.address) {
+        const result = { ok: false, outcome: "retryable", message: "Switch back to the wallet with the pending reward transaction", sig: this.pending.signature };
+        this.enableButton.textContent = result.message.toUpperCase();
+        this.enableButton.title = result.message;
+        return result;
+      }
+      const prior = await this.client().reconcile(this.pending.signature);
+      if (prior.outcome === "uncertain") {
+        this.offerPendingDismiss(prior);
+        this.enableButton.textContent = "CHECK PRIOR REWARD TRANSACTION";
+        this.enableButton.title = prior.message;
+        if (this.rewardState) this.rewardState.textContent = "CHECK TRANSACTION";
+        return prior;
+      }
+      this.clearPending();
+    }
+    if (this.pending?.kind === "session" && !this.pending.signature) {
+      this.clearPending();
+    }
     if (this.pending?.kind === "session" && current.address !== this.pending.address) {
-      this.enableButton.textContent = "SWITCH BACK TO THE PENDING SESSION WALLET";
-      return;
+      const result = { ok: false, outcome: "retryable", message: "Switch back to the wallet with the pending reward session", sig: this.pending.signature };
+      this.enableButton.textContent = result.message.toUpperCase();
+      this.enableButton.title = result.message;
+      return result;
     }
     const candidate = { ...current, runAddress: this.pending?.kind === "session" ? this.pending.address : current.runAddress || current.address };
     const blocked = classifySigningContext(candidate);
     if (!blocked.ok) {
       this.enableButton.textContent = blocked.message.toUpperCase();
-      return;
+      this.enableButton.title = blocked.message;
+      return { ...blocked, outcome: "retryable", sig: null };
     }
     this.busy = true;
     this.enableButton.disabled = true;

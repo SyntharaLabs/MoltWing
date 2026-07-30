@@ -1,6 +1,7 @@
 {
-  "deployment": "dpl_FECKdm8ySMyoP8XkFUoW9ikpgPfv",
-  "source": "https://moltwing.vercel.app/",
+  "deployment": "dpl_8o1a3B3G78Mt2oLZqArbHAZZp83u",
+  "source": "https://moltwing-h13u1ewfe-edwin-botoxs-projects.vercel.app",
+  "capturedFrom": "https://moltwing.vercel.app/",
   "files": [
     {
       "path": "assets/audio/THIRD-PARTY-AUDIO.md",
@@ -994,8 +995,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 8483,
-      "sha256": "9a358fe27be2fab4f120d4e6d42b77db666c036e4e27acd6fb996c179f9ba7b3"
+      "bytes": 8450,
+      "sha256": "8bd71b5012c2fe0b7eb215068ad4439257532060acf108df8743a600476f6ffe"
     },
     {
       "path": "js/aim.js",
@@ -1064,8 +1065,8 @@
     },
     {
       "path": "js/main.js",
-      "bytes": 125694,
-      "sha256": "ac1924254c0dd3d3e27afcd2c048a16f03a8196cd56e2e340f0533797a7fc24f"
+      "bytes": 125714,
+      "sha256": "bfc4820f5774721081925b29339d4344adc13bf6d5e76170edced7b90bdf085d"
     },
     {
       "path": "js/orientation.js",
@@ -1089,13 +1090,13 @@
     },
     {
       "path": "js/reward.js",
-      "bytes": 38195,
-      "sha256": "b39ae9616037b85d7f9a2e58dc9bc11a48641ca1208880ed193b948224698d26"
+      "bytes": 41168,
+      "sha256": "2f9f15ec594fba667260cfd99ac9ce41d36caf56c1f65d06503dac1a29c21f88"
     },
     {
       "path": "js/wallet.js",
-      "bytes": 9439,
-      "sha256": "21285ce12f4d56198143d4c458aecc0dd63529171b6cd3711628d72412f49aae"
+      "bytes": 9506,
+      "sha256": "0a439857af94f1cb76c79dd914ffc9bb0a0ea953e5bdc1d47b53c4b9c5734ce4"
     },
     {
       "path": "js/waves.js",

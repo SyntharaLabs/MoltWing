@@ -181,7 +181,7 @@ import {
   formationSpecialistPayload,
   inheritFormationProjectileOwner,
 } from "./formations.js";
-import { launchWithWallet } from "./wallet.js";
+import { launchWithWallet } from "./wallet.js?v=desktop-launch-v2";
 import { render as ua, prepareEnemySilhouettes } from "./render.js?v=mobile-direct-dash-v1";
 import { syncPortraitCamera, syncPortraitHud } from "./portrait-camera.js?v=mobile-readable-hud-v2";
 import { loadInitialAssets as ma, loadDeferredAssets } from "./assets.js?v=mobile-progressive-assets-v1";

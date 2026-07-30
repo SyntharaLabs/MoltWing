@@ -216,8 +216,9 @@ test("static shell uses a compact required-wallet flow", () => {
   assert.match(html, /id="wallet-session-alert" role="alert" hidden/);
   assert.match(html, /id="wallet-rail" aria-label="Wallet connection status"/);
   assert.match(html, /id="wallet-open" type="button">CONNECT WALLET/);
-  assert.match(html, /js\/wallet\.js/);
   const main = read("js/main.js"), reward = read("js/reward.js");
+  assert.match(main, /from "\.\/wallet\.js\?v=desktop-launch-v2"/);
+  assert.doesNotMatch(html, /<script[^>]+src="js\/wallet\.js/);
   assert.match(main, /launchWithWallet/);
   assert.match(main, /__moltwingReward/);
   assert.match(reward, /__moltwingReward/);
@@ -282,7 +283,7 @@ test("wallet production source has no write, asset, or remote-ledger implementat
 
 test("gameplay core hashes remain locked", () => {
   const expected = {
-    "js/main.js": "8a0bd95f19f590476ed81236c16a25086d89210d70cf6012e8ca2fc73adbeaa2",
+    "js/main.js": "243712a644fee4598d3563ac23abc027f92cb446cdbbdb5cf45baa38e3eb170b",
     "js/logic.js": "c0b1f3b7be842a70c592f16e43ea8343e74efca11120d7e83f17f878810e97f2",
     "js/render.js": "dfb9af8473a74e3d32135aa768ac64e60e78915816b378e6d0fb050acc17c048",
     "js/dash.js": "82c1cd5d8ed6068938c36642f93f098ad9aa0da8dd2d7eb63740a057dad8b5b2",

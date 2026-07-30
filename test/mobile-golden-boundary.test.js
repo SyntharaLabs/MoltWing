@@ -12,8 +12,6 @@ const GOLDEN_CHANGED = new Set([
   "js/main.js",
   "js/portrait-camera.js",
   "js/render.js",
-  "js/reward.js",
-  "js/wallet.js",
 ]);
 const MOBILE_ADDED = ["js/mobile-launch-readiness.js", "js/touch-controls.js"];
 
@@ -32,7 +30,7 @@ const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 test("isolated mobile output preserves every non-allowlisted golden desktop byte", async () => {
   const root = resolve(".vercel-static");
   const golden = JSON.parse(await readFile(resolve("docs/live-desktop-golden.json"), "utf8"));
-  assert.equal(golden.deployment, "dpl_FECKdm8ySMyoP8XkFUoW9ikpgPfv");
+  assert.equal(golden.deployment, "dpl_8o1a3B3G78Mt2oLZqArbHAZZp83u");
 
   const candidate = new Map();
   for (const path of await regularFiles(root)) {
@@ -62,7 +60,5 @@ test("isolated mobile output preserves every non-allowlisted golden desktop byte
     "js/main.js",
     "js/portrait-camera.js",
     "js/render.js",
-    "js/reward.js",
-    "js/wallet.js",
   ]);
 });
