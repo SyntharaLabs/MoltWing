@@ -1,0 +1,12 @@
+{
+  "name": "moltwing-production-step4",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check api/leaderboard.js && node --check js/leaderboard.js"
+  },
+  "dependencies": {
+    "pg": "8.22.0"
+  }
+}
