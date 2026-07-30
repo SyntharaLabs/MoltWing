@@ -281,6 +281,20 @@ test("a mismatched pending Continue remains blocked but releases busy controls",
   assert.equal(controller.busy, false);
 });
 
+test("successful next-level loading releases the shared result button before Paid Continue reuses it", () => {
+  const main = fs.readFileSync(new URL("../js/main.js", import.meta.url), "utf8");
+  const success = main.slice(
+    main.indexOf('nextButton.textContent = "NEXT LEVEL";'),
+    main.indexOf("nextLevelLoading = false;", main.indexOf('nextButton.textContent = "NEXT LEVEL";')),
+  );
+  assert.match(success, /nextButton\.disabled = false;/);
+});
+
+test("production requests the Paid Continue button fix with a fresh main script marker", () => {
+  const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(html, /js\/main\.js\?v=paid-continue-button-v8/);
+});
+
 test("production wallet disclosure names separate token approvals without confusing pre-launch copy", () => {
   const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
   assert.doesNotMatch(html, /Launch may request a wallet signature to establish level rewards/i);

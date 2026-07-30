@@ -1481,6 +1481,7 @@ async function nt() {
     return;
   }
   nextButton.textContent = "NEXT LEVEL";
+  nextButton.disabled = false;
   u.setSection("level2");
   const t = {
     enemies: e.enemies,
