@@ -62,9 +62,18 @@ User-confirmed on 2026-07-29:
 - Local reward claims remained disabled by design.
 - Local static-server leaderboard posting remained unavailable by design.
 
-## Remaining gates
+## Live reward claim — passed
 
-1. User performs one deliberate live reward claim in X1 Wallet.
-2. Record the live claim result before any separate MoltLab integration work.
+- Signature: `2zEgzje1L9Z2kXG3HxNB8vwgGFRLyLDJ5oyhbNhAkEoni2oiEi6BvT1agoDT5WBJNEZfoJwuekiwymWks8riUL1p`
+- Status: finalized, successful, slot `67960543`.
+- Player: `CpLcbMwPj8bBLXWKBu3koYpTTbPY8r8Sbzafi1Uk3eK7`.
+- Game instruction: `ClaimWaveGunner` through `BtEdQBkQQMs1u1wFaMutrzVu54FyQrVWaRf2qpbxWqi4`.
+- Level 1: explicit SPL burn of `100 AGI`; explicit SPL mint of `1,000 X1X`.
+- Token-balance deltas independently match the decoded burn and mint.
+- Transaction fee: `0.004 XNT`.
+
+## Remaining gate
+
+Separate explicit approval and scope for MoltLab integration.
 
 Do not sign, submit, burn, or begin MoltLab integration without separate explicit user action or approval.
