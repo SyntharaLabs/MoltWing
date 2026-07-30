@@ -48,12 +48,20 @@ Compared with the saved working production static tree:
 - 390×844 runtime: portrait mode active, portrait HUD active, mobile camera crop active, touch deck contained, zero overflow.
 - No wallet signing, RPC submission, transaction, Vercel upload, Preview, or production change occurred.
 
+## Physical local QA — passed
+
+User-confirmed on 2026-07-29:
+
+- X1 Wallet loaded the latest mobile UI on the phone.
+- Desktop loaded the working desktop presentation.
+- Both device paths operated from the same merged local artifact.
+- Local reward claims remained disabled by design.
+- Local static-server leaderboard posting remained unavailable by design.
+
 ## Remaining gates
 
-1. Physical test inside X1 Wallet on a phone.
-2. Review mobile title, gameplay, touch controls, orientation, pause/resume, and level-clear reward shell.
-3. If accepted, explicit approval for a hosted non-production Vercel Preview.
-4. Verify desktop and phone against that exact Preview artifact.
-5. Separate explicit production-promotion approval.
+1. If accepted, explicit approval for a hosted non-production Vercel Preview.
+2. Verify desktop and phone against that exact Preview artifact, including its API-enabled paths.
+3. Separate explicit production-promotion approval.
 
 Do not upload, deploy, promote, sign, submit, or alter production without a new explicit approval.
