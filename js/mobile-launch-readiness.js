@@ -18,6 +18,14 @@ function findMobileX1Provider(root) {
   );
 }
 
+function withRequestedX1Mainnet(result, provider) {
+  const reported = result?.network ?? result?.chain ?? result?.chainId ?? result?.networkId;
+  if (reported != null && String(reported).trim()) return result;
+  if (result && typeof result === "object" && (result.publicKey || result.address))
+    return { ...result, chain: "x1:mainnet" };
+  return { publicKey: result || provider?.publicKey || null, chain: "x1:mainnet" };
+}
+
 export function installMobileX1MainnetRequest({ root = globalThis, doc = root?.document } = {}) {
   if (!isMobileWalletEnvironment(root))
     return Object.freeze({ active: false, wrap: () => false, remove() {} });
@@ -28,9 +36,10 @@ export function installMobileX1MainnetRequest({ root = globalThis, doc = root?.d
     if (!provider || typeof provider.connect !== "function") return false;
     if (wrappedMobileX1Providers.has(provider)) return true;
     const originalConnect = provider.connect;
-    const mainnetConnect = function (options) {
+    const mainnetConnect = async function (options) {
       const requested = options && typeof options === "object" ? options : {};
-      return originalConnect.call(this, { ...requested, chain: "x1:mainnet" });
+      const result = await originalConnect.call(this, { ...requested, chain: "x1:mainnet" });
+      return withRequestedX1Mainnet(result, provider);
     };
     try {
       provider.connect = mainnetConnect;

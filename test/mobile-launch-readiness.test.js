@@ -5,12 +5,12 @@ import {
   installMobileX1MainnetRequest,
 } from "../js/mobile-launch-readiness.js";
 
-test("mobile X1 provider receives an explicit mainnet chain request", async () => {
+test("mobile X1 provider receives and returns an explicit mainnet chain", async () => {
   let received;
   const x1 = {
     async connect(options) {
       received = options;
-      return { publicKey: "MobileAddress", chain: options.chain };
+      return { publicKey: "MobileAddress" };
     },
   };
   const root = {
@@ -23,7 +23,7 @@ test("mobile X1 provider receives an explicit mainnet chain request", async () =
   assert.equal(hook.active, true);
   const result = await x1.connect();
   assert.deepEqual(received, { chain: "x1:mainnet" });
-  assert.equal(result.chain, "x1:mainnet");
+  assert.deepEqual(result, { publicKey: "MobileAddress", chain: "x1:mainnet" });
 });
 
 test("desktop X1 provider connection is not wrapped", async () => {
@@ -39,6 +39,20 @@ test("desktop X1 provider connection is not wrapped", async () => {
   assert.equal(hook.active, false);
   await x1.connect();
   assert.equal(received, undefined);
+});
+
+test("mobile X1 adapter never overwrites an explicitly conflicting chain", async () => {
+  const x1 = {
+    async connect() { return { publicKey: "MobileAddress", chain: "x1:testnet" }; },
+  };
+  const root = {
+    x1,
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  installMobileX1MainnetRequest({ root, doc: null });
+  assert.deepEqual(await x1.connect(), { publicKey: "MobileAddress", chain: "x1:testnet" });
 });
 
 test("mobile hook wraps a provider injected immediately before the wallet tap", async () => {
