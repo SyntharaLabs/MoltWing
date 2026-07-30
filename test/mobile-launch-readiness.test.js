@@ -1,6 +1,68 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createLaunchReadinessQueue } from "../js/mobile-launch-readiness.js";
+import {
+  createLaunchReadinessQueue,
+  installMobileX1MainnetRequest,
+} from "../js/mobile-launch-readiness.js";
+
+test("mobile X1 provider receives an explicit mainnet chain request", async () => {
+  let received;
+  const x1 = {
+    async connect(options) {
+      received = options;
+      return { publicKey: "MobileAddress", chain: options.chain };
+    },
+  };
+  const root = {
+    x1,
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: (query) => ({ matches: query === "(pointer: coarse)" }),
+  };
+  const hook = installMobileX1MainnetRequest({ root, doc: null });
+  assert.equal(hook.active, true);
+  const result = await x1.connect();
+  assert.deepEqual(received, { chain: "x1:mainnet" });
+  assert.equal(result.chain, "x1:mainnet");
+});
+
+test("desktop X1 provider connection is not wrapped", async () => {
+  let received = "not-called";
+  const x1 = { async connect(options) { received = options; } };
+  const root = {
+    x1,
+    innerWidth: 1440,
+    navigator: { maxTouchPoints: 0 },
+    matchMedia: () => ({ matches: false }),
+  };
+  const hook = installMobileX1MainnetRequest({ root, doc: null });
+  assert.equal(hook.active, false);
+  await x1.connect();
+  assert.equal(received, undefined);
+});
+
+test("mobile hook wraps a provider injected immediately before the wallet tap", async () => {
+  let capture;
+  let received;
+  const root = {
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  const doc = {
+    addEventListener(name, callback, useCapture) {
+      assert.equal(name, "pointerdown");
+      assert.equal(useCapture, true);
+      capture = callback;
+    },
+    removeEventListener() {},
+  };
+  installMobileX1MainnetRequest({ root, doc });
+  root.x1Wallet = { async connect(options) { received = options; } };
+  capture();
+  await root.x1Wallet.connect();
+  assert.deepEqual(received, { chain: "x1:mainnet" });
+});
 
 test("an early mobile Start tap is primed synchronously, queued, and consumed exactly once", async () => {
   const states = [];

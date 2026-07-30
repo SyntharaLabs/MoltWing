@@ -1,3 +1,66 @@
+const wrappedMobileX1Providers = new WeakSet();
+const mobileX1InstallationKey = Symbol.for("moltwing.mobileX1MainnetRequest");
+
+function isMobileWalletEnvironment(root) {
+  const width = Number(root?.innerWidth || root?.document?.documentElement?.clientWidth || 0);
+  const narrow = width > 0 && width <= 900;
+  const coarse = Boolean(root?.matchMedia?.("(pointer: coarse)")?.matches);
+  const touch = Number(root?.navigator?.maxTouchPoints || 0) > 0;
+  return narrow && (coarse || touch);
+}
+
+function findMobileX1Provider(root) {
+  return (
+    root?.x1Wallet ||
+    root?.x1wallet ||
+    root?.x1 ||
+    (root?.solana?.isX1Wallet || root?.solana?.isX1 ? root.solana : null)
+  );
+}
+
+export function installMobileX1MainnetRequest({ root = globalThis, doc = root?.document } = {}) {
+  if (!isMobileWalletEnvironment(root))
+    return Object.freeze({ active: false, wrap: () => false, remove() {} });
+  if (root?.[mobileX1InstallationKey]) return root[mobileX1InstallationKey];
+
+  const wrap = () => {
+    const provider = findMobileX1Provider(root);
+    if (!provider || typeof provider.connect !== "function") return false;
+    if (wrappedMobileX1Providers.has(provider)) return true;
+    const originalConnect = provider.connect;
+    const mainnetConnect = function (options) {
+      const requested = options && typeof options === "object" ? options : {};
+      return originalConnect.call(this, { ...requested, chain: "x1:mainnet" });
+    };
+    try {
+      provider.connect = mainnetConnect;
+    } catch {
+      return false;
+    }
+    if (provider.connect !== mainnetConnect) return false;
+    wrappedMobileX1Providers.add(provider);
+    return true;
+  };
+
+  wrap();
+  doc?.addEventListener?.("pointerdown", wrap, true);
+  const installation = Object.freeze({
+    active: true,
+    wrap,
+    remove() { doc?.removeEventListener?.("pointerdown", wrap, true); },
+  });
+  try {
+    Object.defineProperty(root, mobileX1InstallationKey, {
+      value: installation,
+      configurable: true,
+    });
+  } catch {}
+  return installation;
+}
+
+if (typeof window !== "undefined" && typeof document !== "undefined")
+  installMobileX1MainnetRequest({ root: window, doc: document });
+
 export function createLaunchReadinessQueue({
   prime = () => {},
   launch,
