@@ -172,6 +172,48 @@ function appBinaryCopy(value) {
   return null;
 }
 
+function isolatedSigningTransaction(transaction) {
+  const clone = Object.create(
+    Object.getPrototypeOf(transaction),
+    Object.getOwnPropertyDescriptors(transaction),
+  );
+  const signatures = Object.getOwnPropertyDescriptor(transaction, "signatures");
+  if (signatures) {
+    Object.defineProperty(clone, "signatures", {
+      ...signatures,
+      value: Array.isArray(signatures.value)
+        ? signatures.value.map((entry) => ({
+            ...entry,
+            signature: entry?.signature == null
+              ? entry?.signature
+              : appBinaryCopy(entry.signature),
+          }))
+        : signatures.value,
+    });
+  }
+  const instructions = Object.getOwnPropertyDescriptor(transaction, "instructions");
+  if (instructions && Array.isArray(instructions.value)) {
+    Object.defineProperty(clone, "instructions", {
+      ...instructions,
+      value: instructions.value.slice(),
+    });
+  }
+  return clone;
+}
+
+function serializeX1SigningPayload(transaction) {
+  if (!transaction || typeof transaction.serialize !== "function")
+    throw new Error("X1 Wallet signing requires a serializable transaction");
+  const isolated = isolatedSigningTransaction(transaction);
+  const payload = appBinaryCopy(isolated.serialize({
+    requireAllSignatures: false,
+    verifySignatures: false,
+  }));
+  if (!payload)
+    throw new Error("X1 Wallet signing requires non-empty transaction bytes");
+  return payload;
+}
+
 function normalizeMobileSignedResponse(root, response) {
   const Transaction = root?.solanaWeb3?.Transaction;
   if (typeof Transaction === "function" && response instanceof Transaction) return response;
@@ -190,58 +232,6 @@ function normalizeMobileSignedResponse(root, response) {
   const copied = appBinaryCopy(serialize.call(response));
   if (!copied) throw new Error("Mobile wallet returned a malformed signed transaction");
   return { _signedBytes: copied };
-}
-
-function isPrivateKeyInteropError(error) {
-  if (!error || typeof error !== "object" || error.name !== "TypeError") return false;
-  return new Set([
-    "Cannot read properties of undefined (reading '_bn')",
-    "Cannot read properties of undefined (reading 'eq')",
-    "Cannot read properties of undefined (reading 'negative')",
-    "undefined is not an object (evaluating 'publicKey._bn')",
-  ]).has(String(error.message || ""));
-}
-
-function signatureLookupView(signatures, expectedAddress) {
-  return new Proxy(signatures, {
-    get(target, property, receiver) {
-      if (property !== "findIndex") return Reflect.get(target, property, receiver);
-      return (predicate, thisArg) => {
-        try {
-          return Array.prototype.findIndex.call(target, predicate, thisArg);
-        } catch (error) {
-          if (!isPrivateKeyInteropError(error)) throw error;
-          const matches = [];
-          for (let index = 0; index < target.length; index += 1) {
-            if (accountLabel(target[index]?.publicKey) === expectedAddress) matches.push(index);
-          }
-          return matches.length === 1 ? matches[0] : -1;
-        }
-      };
-    },
-  });
-}
-
-function createSigningTransactionFacade(transaction, expectedAddress) {
-  if (!expectedAddress || (!transaction || (typeof transaction !== "object" && typeof transaction !== "function")))
-    throw new Error("Mobile wallet transaction signer lookup is unavailable");
-  const views = new WeakMap();
-  return new Proxy(transaction, {
-    get(target, property, receiver) {
-      if (property !== "signatures") return Reflect.get(target, property, receiver);
-      const signatures = Reflect.get(target, property, target);
-      if (!Array.isArray(signatures)) return signatures;
-      let view = views.get(signatures);
-      if (!view) {
-        view = signatureLookupView(signatures, expectedAddress);
-        views.set(signatures, view);
-      }
-      return view;
-    },
-    set(target, property, value) {
-      return Reflect.set(target, property, value, target);
-    },
-  });
 }
 
 function installCanonicalSignatureBoundary(transaction, PublicKey) {
@@ -295,19 +285,19 @@ function createSigningProviderFacade(root, provider, getState) {
       if (cached?.source === value) return cached.bound;
       const bound = property === "signTransaction"
         ? async (transaction, ...args) => {
+            const state = getState();
+            if (state?.kind === "x1") {
+              const payload = serializeX1SigningPayload(transaction);
+              const response = await value.call(provider, payload, ...args);
+              return normalizeMobileSignedResponse(root, response);
+            }
             const PublicKey = root?.solanaWeb3?.PublicKey;
             if (typeof PublicKey !== "function")
               throw new Error("Mobile wallet signing requires the app PublicKey implementation");
             const restore = installCanonicalSignatureBoundary(transaction, PublicKey);
             let response;
             try {
-              const state = getState();
-              const expectedAddress = accountLabel(canonicalStateAccount(root, state, provider));
-              const signingTransaction = state?.kind === "x1"
-                ? createSigningTransactionFacade(transaction, expectedAddress)
-                : transaction;
-              response = await value.call(provider, signingTransaction, ...args);
-              if (response === signingTransaction) response = transaction;
+              response = await value.call(provider, transaction, ...args);
             } finally {
               restore();
             }
