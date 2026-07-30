@@ -26,6 +26,44 @@ function withRequestedX1Mainnet(result, provider) {
   return { publicKey: result || provider?.publicKey || null, chain: "x1:mainnet" };
 }
 
+function isRequestedOrReportedX1Mainnet(result) {
+  const reported = result?.network ?? result?.chain ?? result?.chainId ?? result?.networkId;
+  if (reported == null || !String(reported).trim()) return true;
+  const label = String(reported).trim().toLowerCase();
+  return label.includes("x1") && label.includes("mainnet");
+}
+
+function accountLabel(value) {
+  try {
+    return String(value?.toBase58?.() || value?.toString?.() || value || "");
+  } catch {
+    return "";
+  }
+}
+
+function synchronizeProviderAccount(provider, account) {
+  if (!provider || !account) return false;
+  const expected = accountLabel(account);
+  if (!expected) return false;
+  if (accountLabel(provider.publicKey) === expected) return true;
+  try {
+    if ("_publicKey" in provider) provider._publicKey = account;
+  } catch {}
+  if (accountLabel(provider.publicKey) === expected) return true;
+  try {
+    provider.publicKey = account;
+  } catch {}
+  if (accountLabel(provider.publicKey) === expected) return true;
+  try {
+    Object.defineProperty(provider, "publicKey", {
+      value: account,
+      writable: true,
+      configurable: true,
+    });
+  } catch {}
+  return accountLabel(provider.publicKey) === expected;
+}
+
 export function installMobileX1MainnetRequest({ root = globalThis, doc = root?.document } = {}) {
   if (!isMobileWalletEnvironment(root))
     return Object.freeze({ active: false, wrap: () => false, remove() {} });
@@ -39,7 +77,13 @@ export function installMobileX1MainnetRequest({ root = globalThis, doc = root?.d
     const mainnetConnect = async function (options) {
       const requested = options && typeof options === "object" ? options : {};
       const result = await originalConnect.call(this, { ...requested, chain: "x1:mainnet" });
-      return withRequestedX1Mainnet(result, provider);
+      const normalized = withRequestedX1Mainnet(result, provider);
+      if (
+        isRequestedOrReportedX1Mainnet(result) &&
+        normalized.publicKey &&
+        !synchronizeProviderAccount(provider, normalized.publicKey)
+      ) throw new Error("X1 Wallet did not expose the connected mobile account consistently");
+      return normalized;
     };
     try {
       provider.connect = mainnetConnect;

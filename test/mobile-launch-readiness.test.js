@@ -41,6 +41,26 @@ test("desktop X1 provider connection is not wrapped", async () => {
   assert.equal(received, undefined);
 });
 
+test("mobile X1 adapter synchronizes a stale provider account from the successful connect result", async () => {
+  const stale = { toBase58: () => "StaleAddress111" };
+  const current = { toBase58: () => "CurrentAddress222" };
+  const x1 = {
+    publicKey: stale,
+    async connect() { return { publicKey: current }; },
+  };
+  const root = {
+    x1,
+    innerWidth: 390,
+    navigator: { maxTouchPoints: 5 },
+    matchMedia: () => ({ matches: true }),
+  };
+  installMobileX1MainnetRequest({ root, doc: null });
+  const result = await x1.connect();
+  assert.equal(result.publicKey, current);
+  assert.equal(result.chain, "x1:mainnet");
+  assert.equal(x1.publicKey, current);
+});
+
 test("mobile X1 adapter never overwrites an explicitly conflicting chain", async () => {
   const x1 = {
     async connect() { return { publicKey: "MobileAddress", chain: "x1:testnet" }; },
