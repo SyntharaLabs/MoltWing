@@ -231,7 +231,7 @@ export class ContinueChainClient {
       if (wxntAtaInfo) readTokenAccount(wxntAtaInfo, { tokenProgram: accounts.tokenProgram, mint: accounts.wxntMint, authority: accounts.wallet, label: "Existing WXNT account" });
       if (agiAtaInfo) readTokenAccount(agiAtaInfo, { tokenProgram: accounts.tokenProgram, mint: accounts.agiMint, authority: accounts.wallet, label: "Existing AGI account" });
       const quote = quoteContinue({ reserveIn, reserveOut });
-      const { blockhash, lastValidBlockHeight } = await this.connection.getLatestBlockhash("processed");
+      const { blockhash, lastValidBlockHeight } = await this.connection.getLatestBlockhash("confirmed");
       const tx = buildContinueTransaction({
         web3: this.web3,
         accounts,

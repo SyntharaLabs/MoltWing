@@ -8,7 +8,7 @@ const DOMAIN = Buffer.from("moltwing-frontend-tree-v1\0", "utf8");
 const EXPECTED = Object.freeze({
   files: 225,
   bytes: 94_512_343,
-  treeSha256V1: "746d604da8a023250e55d5f7c90b0379f89afef8b75ae4df0fa781d157af806f",
+  treeSha256V1: "4a82ae6bcf2d8ed07ee4a77afe3857bdc2c90d47717ab0d207418d422ddade52",
 });
 
 function u32(value) {

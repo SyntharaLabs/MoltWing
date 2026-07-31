@@ -145,13 +145,14 @@ function validContinueFixture(balance = 55_000_000) {
     async reconcile(sig) { return { ok: false, outcome: "uncertain", sig }; },
   };
   const simulations = [];
+  const blockhashCommitments = [];
   const connection = {
     async getBalance() { return balance; },
     async getAccountInfo(key) { return infos.get(key.toString()); },
-    async getLatestBlockhash() { return { blockhash: "recent", lastValidBlockHeight: 321 }; },
+    async getLatestBlockhash(commitment) { blockhashCommitments.push(commitment); return { blockhash: "recent", lastValidBlockHeight: 321 }; },
     async simulateTransaction(tx, options) { simulations.push({ tx, options }); return { value: { err: null, logs: ["ok"] } }; },
   };
-  return { accounts, infos, submitted, simulations, submitter, connection };
+  return { accounts, infos, submitted, simulations, blockhashCommitments, submitter, connection };
 }
 
 test("paid Continue validates XDEX accounts and balance before one hardened submission", async () => {
@@ -174,6 +175,18 @@ test("paid Continue validates XDEX accounts and balance before one hardened subm
     route: `${CONTINUE.xdexProgram}:${CONTINUE.pool}:${CONTINUE.xntVault}:${CONTINUE.agiVault}`,
   });
   assert.equal(fixture.submitted[0].tx.instructions.length, 7);
+});
+
+test("paid Continue fetches the blockhash at the same confirmed commitment used for simulation", async () => {
+  const fixture = validContinueFixture();
+  const client = new ContinueChainClient({ web3, connection: fixture.connection, submitter: fixture.submitter });
+  const result = await client.continue({ connected: true, address: "wallet", runAddress: "wallet", network: "X1 Mainnet" }, 2);
+  assert.equal(result.outcome, "confirmed");
+  assert.deepEqual(fixture.blockhashCommitments, ["confirmed"]);
+  assert.equal(fixture.simulations.length, 1);
+  assert.equal(fixture.simulations[0].options.commitment, "confirmed");
+  assert.equal(fixture.simulations[0].options.replaceRecentBlockhash, false);
+  assert.equal(fixture.submitted.length, 1);
 });
 
 test("paid Continue fails before signing when XNT is below cost plus gas buffer", async () => {
