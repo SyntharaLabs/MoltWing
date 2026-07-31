@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import crypto from "node:crypto";
+import { runInNewContext } from "node:vm";
 import {
   CHAIN,
   START_SESSION_DISCRIMINATOR,
@@ -261,6 +262,19 @@ test("only an explicit start call signs, submits, and confirms the session", asy
   assert.equal(calls.sign, 1);
   assert.equal(calls.send, 1);
   assert.deepEqual(phases, ["preparing", "signing", "signed", "submitted", "confirmed"]);
+});
+
+test("same-account provider key bytes from the MoltLab parent realm pass the pinned account check", async () => {
+  const attempt = chainHarness();
+  const localBytes = [...attempt.provider.publicKey.toBuffer()];
+  const foreignBytes = runInNewContext("Uint8Array.from(bytes)", { bytes: localBytes });
+  assert.equal(foreignBytes instanceof Uint8Array, false, "fixture must come from another realm");
+  attempt.provider.publicKey = { toBuffer: () => foreignBytes };
+
+  const result = await attempt.client.startSession(validWallet);
+  assert.equal(result.outcome, "confirmed", JSON.stringify(result));
+  assert.equal(attempt.calls.sign, 1);
+  assert.equal(attempt.calls.send, 1);
 });
 
 test("X1 Wallet base64 signedTransaction envelope is parsed, verified, and submitted", async () => {

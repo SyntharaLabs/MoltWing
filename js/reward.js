@@ -24,8 +24,9 @@ function bytes(value) {
 
 function keyBytes(key) {
   const value = key?.toBuffer?.();
-  if (!(value instanceof Uint8Array) || value.length !== 32) throw new Error("Malformed public key");
-  return value;
+  if (!ArrayBuffer.isView(value) || value.BYTES_PER_ELEMENT !== 1 || value.byteLength !== 32)
+    throw new Error("Malformed public key");
+  return Uint8Array.from(value);
 }
 
 function bytesEqual(left, right) {
