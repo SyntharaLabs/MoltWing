@@ -12,6 +12,7 @@ const GOLDEN_CHANGED = new Set([
   "js/main.js",
   "js/portrait-camera.js",
   "js/render.js",
+  "js/reward-bootstrap.js",
 ]);
 const MOBILE_ADDED = ["js/mobile-launch-readiness.js", "js/touch-controls.js"];
 
@@ -60,5 +61,6 @@ test("isolated mobile output preserves every non-allowlisted golden desktop byte
     "js/main.js",
     "js/portrait-camera.js",
     "js/render.js",
+    "js/reward-bootstrap.js",
   ]);
 });

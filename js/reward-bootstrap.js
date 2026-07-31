@@ -1,10 +1,14 @@
-const PRODUCTION_ORIGIN = "https://moltwing.vercel.app";
+const APPROVED_PRODUCTION_ORIGINS = new Set([
+  "https://moltwing.vercel.app",
+  "https://moltlab.vercel.app",
+]);
 
 export function liveRewardsEnabled(root = window) {
   const capability = root.__MOLTWING_RUNTIME__;
+  const origin = root.location?.origin;
   return capability?.liveRewards === true
-    && capability?.productionOrigin === PRODUCTION_ORIGIN
-    && root.location?.origin === PRODUCTION_ORIGIN;
+    && APPROVED_PRODUCTION_ORIGINS.has(origin)
+    && capability?.productionOrigin === origin;
 }
 
 function privateLocalOrigin(origin) {

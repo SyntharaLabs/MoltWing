@@ -1,20 +1,33 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import {
   bootstrapRewardIntegration,
   localRegularRewardsEnabled,
 } from "../js/reward-bootstrap.js";
 
-function root(search, origin = "https://preview.example", liveRewards = false) {
+const indexHtml = await readFile(new URL("../index.html", import.meta.url), "utf8");
+
+function root(
+  search,
+  origin = "https://preview.example",
+  liveRewards = false,
+  productionOrigin = "https://moltwing.vercel.app",
+) {
   return {
     location: { search, origin },
     __MOLTWING_RUNTIME__: {
       liveRewards,
       localRegularRewards: true,
-      productionOrigin: "https://moltwing.vercel.app",
+      productionOrigin,
     },
   };
 }
+
+test("static runtime capability binds production origin to the current approved host", () => {
+  assert.match(indexHtml, /productionOrigin:\s*window\.location\.origin/);
+  assert.doesNotMatch(indexHtml, /productionOrigin:\s*["']https:\/\/moltwing\.vercel\.app["']/);
+});
 
 test("explicit private-network mode mounts only the regular reward controller", async () => {
   for (const origin of [
@@ -58,6 +71,32 @@ test("preview and production-without-capability origins stay completely token in
     assert.deepEqual(result, { reward: null, bonus: null });
     assert.deepEqual(imports, []);
   }
+});
+
+test("MoltLab production mounts the existing regular reward and Continue controllers", async () => {
+  const imports = [];
+  const modules = {
+    "./reward.js": {
+      mountRewardUI: () => { imports.push("mount-regular-reward"); return "regular-mounted"; },
+    },
+    "./continue.js": {
+      mountContinueUI: () => { imports.push("mount-continue"); return "continue-mounted"; },
+    },
+  };
+  const origin = "https://moltlab.vercel.app";
+  const runtime = root("", origin, true, origin);
+  const result = await bootstrapRewardIntegration(runtime, async (path) => {
+    imports.push(path);
+    if (!modules[path]) throw new Error(`Unexpected MoltLab production import: ${path}`);
+    return modules[path];
+  });
+  assert.deepEqual(imports, [
+    "./reward.js",
+    "mount-regular-reward",
+    "./continue.js",
+    "mount-continue",
+  ]);
+  assert.deepEqual(result, { reward: "regular-mounted", bonus: null });
 });
 
 test("production retains the existing regular reward and Continue controllers", async () => {
