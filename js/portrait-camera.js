@@ -47,6 +47,10 @@ export function portraitHudData(state) {
   const boostRatio = clamp01(player.boostEnergy);
   const cores = Math.max(0, Math.floor(Number(state?.x1xLevel?.collected) || 0));
   const coreGoal = Math.max(1, Math.floor(Number(state?.x1xLevel?.threshold) || 30));
+  const boss = state?.boss;
+  const bossMaxHp = Math.max(1, Math.floor(Number(boss?.maxHp) || 1));
+  const bossHp = Math.max(0, Math.floor(Number(boss?.hp) || 0));
+  const bossRatio = clamp01(bossHp / bossMaxHp);
   return {
     score: String(Math.max(0, Math.floor(Number(state?.score) || 0))).padStart(6, "0"),
     wave: String(Math.max(1, Math.floor(Number(state?.progression?.level) || 1))),
@@ -63,6 +67,15 @@ export function portraitHudData(state) {
         ? "M EMPTY"
         : "M LOCKED",
     dash: state?.dash?.charge > 0 ? "READY" : "EMPTY",
+    ...(boss ? {
+      boss: {
+        name: String(boss.name || "BOSS"),
+        hp: `${bossHp}/${bossMaxHp}`,
+        percent: `${Math.round(bossRatio * 100)}%`,
+        ratio: bossRatio,
+        phase: Math.max(1, Math.floor(Number(boss.phase) || 1)),
+      },
+    } : {}),
   };
 }
 
@@ -105,8 +118,10 @@ export function syncPortraitHud(state, hud, view = globalThis.window) {
   hudText(context, data.score, 8, 34, 18, "#efffff");
   hudDivider(context, 97, 4, 32);
 
-  hudText(context, "WAVE", 106, 11, 8, "#66f7e8");
-  hudText(context, data.wave, 106, 34, 20, "#efffff");
+  hudText(context, data.boss ? `BOSS W${data.wave}` : "WAVE", 106, 11, 8,
+    data.boss ? "#ffd05b" : "#66f7e8");
+  hudText(context, data.boss ? data.boss.percent : data.wave, 106, 34, 20,
+    data.boss?.phase === 3 ? "#ff7898" : "#efffff");
   hudDivider(context, 157, 4, 32);
 
   hudText(context, "HULL", 166, 11, 8, "#ff7898");
@@ -139,5 +154,11 @@ export function syncPortraitHud(state, hud, view = globalThis.window) {
   const dashReady = data.dash === "READY";
   hudText(context, "DASH", 316, 51, 8, dashReady ? "#ffe45b" : "#8654b8");
   hudText(context, data.dash, 316, 76, 14, dashReady ? "#fff39a" : "#a77bc9");
+  if (data.boss) {
+    context.fillStyle = "#301728";
+    context.fillRect(0, 80, HUD_WIDTH, 4);
+    context.fillStyle = data.boss.phase === 3 ? "#ff7898" : "#ffd05b";
+    context.fillRect(0, 80, HUD_WIDTH * data.boss.ratio, 4);
+  }
   return true;
 }

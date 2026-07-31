@@ -290,9 +290,9 @@ test("successful next-level loading releases the shared result button before Pai
   assert.match(success, /nextButton\.disabled = false;/);
 });
 
-test("production requests the Paid Continue button fix with a fresh main script marker", () => {
+test("production preserves the Paid Continue fix while requesting the mobile boss HUD", () => {
   const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
-  assert.match(html, /js\/main\.js\?v=paid-continue-button-v8/);
+  assert.match(html, /js\/main\.js\?v=paid-continue-button-v8-mobile-boss-health-v15/);
 });
 
 test("production wallet disclosure names separate token approvals without confusing pre-launch copy", () => {

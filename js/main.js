@@ -183,7 +183,7 @@ import {
 } from "./formations.js";
 import { launchWithWallet } from "./wallet.js?v=desktop-launch-v2";
 import { render as ua, prepareEnemySilhouettes } from "./render.js?v=mobile-direct-dash-v1";
-import { syncPortraitCamera, syncPortraitHud } from "./portrait-camera.js?v=mobile-readable-hud-v2";
+import { syncPortraitCamera, syncPortraitHud } from "./portrait-camera.js?v=mobile-boss-health-v15";
 import { loadInitialAssets as ma, loadDeferredAssets } from "./assets.js?v=mobile-progressive-assets-v1";
 import { createLaunchReadinessQueue } from "./mobile-launch-readiness.js?v=mobile-launch-queue-v1";
 import { mapJoystickPointer } from "./touch-controls.js?v=mobile-touch-v1";

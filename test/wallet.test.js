@@ -283,7 +283,7 @@ test("wallet production source has no write, asset, or remote-ledger implementat
 
 test("gameplay core hashes remain locked", () => {
   const expected = {
-    "js/main.js": "23b0c43cb30ed42dec911d5aa9510655561443efaf6ec1cdd8a55e1121d69821",
+    "js/main.js": "c9631120303ab6db52a5a77a26b340dadc7798aa023d2253bbf620ad24b3279e",
     "js/logic.js": "c0b1f3b7be842a70c592f16e43ea8343e74efca11120d7e83f17f878810e97f2",
     "js/render.js": "dfb9af8473a74e3d32135aa768ac64e60e78915816b378e6d0fb050acc17c048",
     "js/dash.js": "82c1cd5d8ed6068938c36642f93f098ad9aa0da8dd2d7eb63740a057dad8b5b2",
